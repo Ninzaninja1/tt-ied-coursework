@@ -93,7 +93,7 @@ module tt_um_ninzaninja1_ied_coursework (
 
     reg [1:0] state; // either IDLE or ROT
 
-    localparam [1:0] IDLE = 2'd0, ROT  = 2'd1;
+    localparam [1:0] IDLE = 2'd0, ROT = 2'd1;
 
     // ------------------------------------------------------------------
     // LUTS
@@ -119,7 +119,7 @@ module tt_um_ninzaninja1_ied_coursework (
         if (rst_n && !config_loaded) begin
             case (config_counter)
                 5'd0: begin
-                    slot1_sel <= (uio_in[2:0] < 3'd5) ? uio_in[2:0] : 3'd0; 
+                    slot1_sel <= (uio_in[2:0] < 3'd5) ? uio_in[2:0] : 3'd0;
                     slot2_sel <= (uio_in[5:3] < 3'd5) ? uio_in[5:3] : 3'd0;
                     slot3_sel <= {1'b0, uio_in[7:6]};   // top bit comes in byte 1
                 end
@@ -157,7 +157,7 @@ module tt_um_ninzaninja1_ied_coursework (
     end
 
     // ------------------------------------------------------------------
-    // Check the inputs for rotor select  
+    // Check the inputs for rotor select
     // ------------------------------------------------------------------
     always @(posedge clk) begin
         if (!rst_n) begin
@@ -276,9 +276,12 @@ module tt_um_ninzaninja1_ied_coursework (
     wire [4:0] inv_out   = apply_rotor_inv(curr_rotor_slot, shifted);
     wire [4:0] refl_out  = apply_reflector(mid);
 
-    wire [4:0] rotor_raw = (curr_segment == 2'd2) ? inv_out : fwd_out;
-    wire [4:0] unshifted = mod26_sub(rotor_raw, curr_pos);
-    wire [4:0] stage_out = (curr_segment == 2'd1) ? refl_out : unshifted;
+    wire [4:0] rotor_out =
+        (curr_segment == 2'd2) ? inv_out : fwd_out;
+
+    wire [4:0] unshifted = mod26_sub(rotor_out, curr_pos);
+    wire [4:0] stage_out =
+        (curr_segment == 2'd1) ? refl_out : unshifted;
 
     // ------------------------------------------------------------------
     // Plugboard: direct 26-entry lookup (replaces 10-cable comparator tree)
@@ -338,7 +341,7 @@ module tt_um_ninzaninja1_ied_coursework (
     // ------------------------------------------------------------------
     // Outputs
     // ------------------------------------------------------------------
-    assign uo_out  = {valid, 1'b0, config_error, result}; 
+    assign uo_out  = {valid, 1'b0, config_error, result};
     assign uio_oe  = 8'd0;
     assign uio_out = 8'd0;
 
