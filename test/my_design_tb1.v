@@ -26,6 +26,15 @@
 
 // Boundary Conditions: This testbench tests out-of-range and unused values across inputs, including rotor positions 26 to 31, invalid rotor selects 5 to 7  (expected fallback to rotor I), unused plugboard endpoint codes (26 to 31) on single or both ends, invalid letter codes (26 to 31) (echoed without stepping), and reserved/junk bits on `ui_in[6:5]` and plug config bytes `uio_in[7:5]`.
 
+// cfg_err additions.  uo_out is now {valid, 1'b0, cfg_err, result[4:0]}.
+//   * uo_out[6] is the only reserved output bit left (assertion A1).
+//   * cfg_err must go high exactly when a rotor select >= 5 is sampled (slot1/slot2 at R0,
+//     slot3 at R1 once its 3rd bit has arrived), stay high until reset, and never be set by
+//     anything else (positions 26..31, plug codes 26..31, bytes on the bus after config).
+//   * It is checked cycle by cycle against the predictor (A8), for stickiness on its own (A9),
+//     and with literal, model-independent checks in directed tests (section T8, T2.3).
+// The RTL still clamps an invalid select to rotor I, so ciphertext is still compared with the model.
+
 
 `timescale 1ns/1ps
 
@@ -48,12 +57,25 @@ module tb_enigma;
     localparam integer SETTLE_DELAY_NS   = 1;
 
     localparam integer LATENCY_ENCRYPT_CYCLES  = 8;  // E0 -> result visible, letters 0..25
+    // LATENCY_ENCRYPT_CYCLES is the INTENDED latency and is deliberately not bent to fit the RTL.
+    // Tracing the supplied RTL (E1 go -> ROT cnt 0..7 -> result registered on the cnt==7 edge) gives E9.
+    // If that is a real regression, every encrypted letter fails the latency/protocol checks (T7.12 shows
+    // "measured 9, expected 8").  If 9 is accepted as the new spec, change only this one constant:
+    // the busy window, MIN_ACCEPTED_SPACING and the random-test spacing all follow it.
     localparam integer LATENCY_ECHO_CYCLES     = 1;  // E0 -> result visible, letters 26..31
     localparam integer CONFIG_BYTE_COUNT       = 23;  // bytes sampled at R0..R6
-    localparam integer CONFIG_FIRST_STROBE_EDGE= 24;  // earliest R-index for E0 of an ACCEPTED request
-    localparam integer CONFIG_FIRST_GO_EDGE    = 25;  // = CONFIG_FIRST_STROBE_EDGE + 1  (E1)
-    localparam integer MIN_ACCEPTED_SPACING    = 8;  // E0 -> next accepted E0 for a valid letter
+    // the comment above is stale: the 23 config bytes are sampled at R0..R22.
+    localparam integer CONFIG_FIRST_STROBE_EDGE= 23;  // earliest R-index for E0 of an ACCEPTED request
+    // was 24.  Last config byte is sampled at R22 and config_loaded is visible from R23, so the first
+    // strobe that must be accepted is the first one sampled AFTER the last byte (R23).  A strobe sampled
+    // on R22 itself (same edge as the last byte) is deliberately never asserted either way.
+    localparam integer CONFIG_FIRST_GO_EDGE    = 24;  // = CONFIG_FIRST_STROBE_EDGE + 1  (E1)
+    localparam integer MIN_ACCEPTED_SPACING    = LATENCY_ENCRYPT_CYCLES;  // E0 -> next accepted E0 for a valid letter
+    // was a hard-coded 8; now tied to the latency so the two cannot drift apart.
     localparam integer RESPONSE_TIMEOUT_CYCLES = 16;
+
+    //1 = cfg_err must change on exactly the edge the select byte is sampled (R0 for slot1/slot2, R1 for slot3).  0 = only require the final value once all 23 config bytes have been sampled.
+    localparam integer CHECK_CFG_ERR_TIMING    = 1;
 
     localparam integer NO_CABLE = 31;                // "unused plug endpoint" code
     localparam integer INVALID_SELECT_FALLBACK_ROTOR = 0; // intended meaning of select 5,6,7 = rotor I
@@ -119,6 +141,7 @@ module tb_enigma;
     integer known_issue_failures, unexpected_failures, errors_in_known_issue_tests;
     reg [8*96-1:0] current_test_name;
     reg [8*96-1:0] name_buffer;
+    reg [8*48-1:0] cfg_label;
     integer current_known_issue_id, errors_at_test_start;
     reg     ki1_failed, ki2_failed;
     integer encrypted_chars_checked, echo_chars_checked, known_answer_checks;
@@ -138,6 +161,7 @@ module tb_enigma;
     integer ref_rotor_slot1, ref_rotor_slot2, ref_rotor_slot3;   // slot1 = right/fast rotor
     integer ref_pos1, ref_pos2, ref_pos3;
     integer ref_cable_a [0:9], ref_cable_b [0:9];
+    integer equiv_ref [0:25]; 
 
     // --- config bytes as seen on the bus (predictor) and as driven (driver) ---
     reg [7:0] cfg_byte       [0:22];
@@ -180,11 +204,15 @@ module tb_enigma;
     reg     exp_changed_this_edge;
     reg     last_published_was_encrypt;
     reg     visible_change;
+    reg     exp_cfg_err; 
+    reg     pred_last_edge_in_reset;  
 
     // --- monitor state ---
     reg       mon_valid, mon_event, mon_head_due, mon_mismatch, prev_valid;
     reg [4:0] mon_result, prev_result;
     reg [7:0] prev_uo_out;
+    reg       mon_cfg_err, prev_cfg_err; 
+    reg [7:0] mon_uo_no_err;             
 
     // --- known-answer vector storage (see get_known_vector) ---
     integer kv_sel1, kv_sel2, kv_sel3, kv_pos1, kv_pos2, kv_pos3;
@@ -553,6 +581,7 @@ module tb_enigma;
     always @(posedge clk) begin : protocol_predictor
         cycle_count = cycle_count + 1;
         exp_changed_this_edge = 1'b0;
+        pred_last_edge_in_reset = !rst_n;   // remembered for the cfg_err stickiness check (A9)
 
         if (!rst_n) begin
             // Synchronous reset: everything the DUT clears, the predictor clears.
@@ -565,6 +594,7 @@ module tb_enigma;
             if (exp_valid !== 1'b0 || exp_result !== 5'd0) exp_changed_this_edge = 1'b1;
             exp_valid  = 1'b0;
             exp_result = 5'd0;
+            exp_cfg_err = 1'b0;             // reset clears the error flag
             last_published_was_encrypt = 1'b0;
         end else if (predictor_armed) begin
             // (1) in-flight encryption countdown; publish the result when it ends
@@ -581,6 +611,14 @@ module tb_enigma;
 
             // (2) capture configuration bytes from the bus (R0..R22), decode at R23
             if (pred_cfg_edge_index < CONFIG_BYTE_COUNT) cfg_byte[pred_cfg_edge_index] = uio_in;
+            // cfg_err prediction.  slot1 = byte0[2:0], slot2 = byte0[5:3] are complete at R0.
+            // slot3 = {byte1[0], byte0[7:6]} is complete at R1.  Only selects >= 5 raise the flag.
+            if (pred_cfg_edge_index == 0) begin
+                if (uio_in[2:0] >= 3'd5 || uio_in[5:3] >= 3'd5) exp_cfg_err = 1'b1;
+            end
+            if (pred_cfg_edge_index == 1) begin
+                if ({uio_in[0], cfg_byte[0][7:6]} >= 3'd5) exp_cfg_err = 1'b1;
+            end
             if (pred_cfg_edge_index == CONFIG_BYTE_COUNT) ref_apply_config_bytes;
             pred_config_ready = (pred_cfg_edge_index >= CONFIG_FIRST_GO_EDGE);
 
@@ -636,15 +674,19 @@ module tb_enigma;
     //      A6 encrypted results are 0..25     A7 output only changes when expected (stability)
     //    and compares valid/result with the cycle-accurate expectation, and
     //    matches every response against the expected-transaction FIFO.
+    //    A1 now covers uo_out[6] only (uo_out[5] is cfg_err).  New: A8 cfg_err == predicted flag every
+    //    cycle, A9 cfg_err never falls without a reset (checked independently of the predictor).
     // =========================================================================
     always @(negedge clk) begin : output_monitor_and_scoreboard
         if (predictor_armed) begin
             mon_valid  = uo_out[7];
             mon_result = uo_out[4:0];
+            mon_cfg_err   = uo_out[5];                         
+            mon_uo_no_err = {uo_out[7:6], 1'b0, uo_out[4:0]};  
             output_cycles_checked = output_cycles_checked + 1;
 
             // ---- interface checks ----
-            if (uo_out[6:5] !== 2'b00) report_error(CAT_ASSERT, "A1: uo_out[6:5] (reserved) is not zero");
+            if (uo_out[6] !== 1'b0)    report_error(CAT_ASSERT, "A1: uo_out[6] (reserved) is not zero");
             if (uio_oe  !== 8'h00)     report_error(CAT_ASSERT, "A2: uio_oe is not zero");
             if (uio_out !== 8'h00)     report_error(CAT_ASSERT, "A3: uio_out is not zero");
             if ((^uo_out) === 1'bx)    report_error(CAT_ASSERT, "A4: uo_out contains X or Z");
@@ -652,6 +694,19 @@ module tb_enigma;
                 report_error(CAT_ASSERT, "A5: valid is high before configuration has completed");
             if (mon_valid === 1'b1 && last_published_was_encrypt && mon_result > 5'd25)
                 report_error(CAT_ASSERT, "A6: encrypted result is outside 0..25");
+
+            if (CHECK_CFG_ERR_TIMING || pred_cfg_edge_index >= CONFIG_BYTE_COUNT) begin
+                if (mon_cfg_err !== exp_cfg_err) begin
+                    report_error(CAT_DATA, "A8: cfg_err (uo_out[5]) differs from the expected flag");
+                    if (last_error_printed) begin
+                        $display("        expected  : cfg_err=%b", exp_cfg_err);
+                        $display("        actual    : cfg_err=%b", mon_cfg_err);
+                        $display("        edges since reset release: %0d", pred_cfg_edge_index);
+                    end
+                end
+            end
+            if (prev_cfg_err === 1'b1 && mon_cfg_err !== 1'b1 && !pred_last_edge_in_reset)
+                report_error(CAT_ASSERT, "A9: cfg_err dropped without a reset (must be sticky)");
 
             // ---- response event detection (valid rising, or result changing while valid) ----
             mon_event    = (mon_valid === 1'b1) && ((prev_valid !== 1'b1) || (mon_result !== prev_result));
@@ -676,9 +731,9 @@ module tb_enigma;
             if (mon_mismatch) begin
                 if (mon_head_due) begin
                     report_error(CAT_DATA, "DUT output differs from the reference model result");
-                end else if (!exp_changed_this_edge && (uo_out !== prev_uo_out)) begin
+                end else if (!exp_changed_this_edge && (mon_uo_no_err !== prev_uo_out)) begin
                     report_error(CAT_ASSERT, "A7: output changed although no update was expected (stability)");
-                end else if (exp_changed_this_edge && (uo_out === prev_uo_out)) begin
+                end else if (exp_changed_this_edge && (mon_uo_no_err === prev_uo_out)) begin
                     report_error(CAT_PROTOCOL, "an output update was expected this cycle but did not happen");
                 end else begin
                     report_error(CAT_DATA, "DUT valid/result differ from expected state");
@@ -699,21 +754,26 @@ module tb_enigma;
                 fifo_pop;
             end
 
-            prev_valid  = mon_valid;
-            prev_result = mon_result;
-            prev_uo_out = uo_out;
+            prev_valid   = mon_valid;
+            prev_result  = mon_result;
+            prev_uo_out  = mon_uo_no_err;   
+            prev_cfg_err = mon_cfg_err;     
         end
     end
 
 `ifdef USE_SVA
     // Optional concurrent assertions (Questa/VCS/Xcelium).  NOT supported by Icarus.
     // They duplicate A1..A3 using the standard SVA flow so you can see both styles.
+    // reserved bit is now uo_out[6] only (uo_out[5] = cfg_err).
     assert_reserved_bits_zero: assert property (@(posedge clk) disable iff (!predictor_armed)
-        (uo_out[6:5] == 2'b00)) else $error("SVA: uo_out[6:5] is not zero");
+        (uo_out[6] == 1'b0)) else $error("SVA: uo_out[6] is not zero");
     assert_uio_oe_zero:        assert property (@(posedge clk) disable iff (!predictor_armed)
         (uio_oe == 8'h00))      else $error("SVA: uio_oe is not zero");
     assert_uio_out_zero:       assert property (@(posedge clk) disable iff (!predictor_armed)
         (uio_out == 8'h00))     else $error("SVA: uio_out is not zero");
+    // cfg_err can only fall when reset was applied on the previous edge.
+    assert_cfg_err_sticky:     assert property (@(posedge clk) disable iff (!predictor_armed)
+        (rst_n && uo_out[5]) |=> uo_out[5]) else $error("SVA: cfg_err dropped without reset");
 `endif
 
     // =========================================================================
@@ -792,8 +852,24 @@ module tb_enigma;
         end
     endtask
 
+    // same as drive_config_edges but only for edges first_edge .. end_edge-1, no strobe.  Lets a test drive R0 and R1 by hand and look at uo_out[5] between them.
+    task automatic drive_config_edge_range(input integer first_edge, input integer end_edge);
+        integer edge_index;
+        begin
+            for (edge_index = first_edge; edge_index < end_edge; edge_index = edge_index + 1) begin
+                if (edge_index < CONFIG_BYTE_COUNT) uio_in = cfg_drive_byte[edge_index];
+                else                                uio_in = IDLE_UIO_VALUE;
+                drive_ui(hold_strobe_during_config, 0);
+                next_cycle;
+            end
+            drive_ui(hold_strobe_during_config, 0);
+            uio_in = IDLE_UIO_VALUE;
+        end
+    endtask
+
     // Normal config: 8 edges (R0..R7).  On return the next edge is R8, so a
     // strobe driven NOW has E0 = R8 and is the earliest request that is accepted.
+    // stale comment: it is 24 edges (R0..R23) and the next edge is R24.
     task automatic load_configuration;
         begin
             drive_config_edges(CONFIG_BYTE_COUNT + 1, -1, 0);
@@ -877,6 +953,21 @@ module tb_enigma;
             if (uo_out !== 8'h00) begin
                 report_error(CAT_DATA, "uo_out should be zero here");
                 if (last_error_printed) $display("        where     : %0s   actual uo_out=%b", label, uo_out);
+            end
+        end
+    endtask
+
+    // iteral, model-independent check of uo_out[5] (cfg_err) right now.
+    task automatic check_cfg_err_flag(input integer expected_flag, input [8*48-1:0] label);
+        begin
+            known_answer_checks = known_answer_checks + 1;
+            if (uo_out[5] !== expected_flag[0]) begin
+                report_error(CAT_DATA, "literal cfg_err (uo_out[5]) check failed");
+                if (last_error_printed) begin
+                    $display("        check     : %0s", label);
+                    $display("        expected  : cfg_err=%0d", expected_flag);
+                    $display("        actual    : cfg_err=%b  (uo_out=%b)", uo_out[5], uo_out);
+                end
             end
         end
     endtask
@@ -1082,12 +1173,16 @@ module tb_enigma;
             $sformat(name_buffer, "T2.3 Reset after %0d config edge(s) restarts configuration", edges_before_reset);
             begin_test(name_buffer, 0);
             ena = 1'b1;
-            set_config_bytes_from_fields(1, 2, 3, 11, 12, 13, 4, 17, 9, 22);   // configuration A (abandoned)
+            // configuration A now has INVALID selects (slot1=5, slot3=7) so cfg_err is already high
+            // when the reset arrives; the reset must clear it.  (Was 1, 2, 3.)
+            set_config_bytes_from_fields(5, 2, 7, 11, 12, 13, 4, 17, 9, 22);   // configuration A (abandoned)
             apply_reset(2);
             drive_config_edges(edges_before_reset, -1, 0);
             set_config_bytes_from_fields(4, 0, 1, 20, 1, 6, 0, 25, NO_CABLE, NO_CABLE); // configuration B
             apply_reset(2);
+            check_outputs_are_zero("after 2nd reset (cfg_err cleared)");  
             load_configuration;
+            check_cfg_err_flag(0, "configuration B is valid");            
             encrypt_message(5);                              // must follow configuration B only
             end_test;
         end
@@ -1125,7 +1220,9 @@ module tb_enigma;
             reset_length_test(3);
             reset_length_test(10);
 
-            for (k = 1; k <= 8; k = k + 1) reset_during_config_test(k);
+            //  was k <= 8.  The configuration is 23 bytes long, so abort at EVERY edge up to and
+            //  including "just after the last byte / config_loaded set" (k = 23) and one past it (k = 24).
+            for (k = 1; k <= CONFIG_BYTE_COUNT + 1; k = k + 1) reset_during_config_test(k);
             for (k = 0; k <= 9; k = k + 1) reset_during_encryption_test(k);
 
             begin_test("T2.5 Strobe held high through reset and config is not a request", 0);
@@ -1154,7 +1251,8 @@ module tb_enigma;
             set_config_bytes_from_fields(2, 1, 0, 4, 8, 12, NO_CABLE, NO_CABLE, NO_CABLE, NO_CABLE);
             apply_reset(2);
             accepted_before = pred_accepted_total;
-            drive_config_edges(CONFIG_FIRST_STROBE_EDGE + 1, strobe_edge, 3);
+            // was CONFIG_FIRST_STROBE_EDGE + 1 edges; +3 so strobe edges up to R25 can be driven
+            drive_config_edges(CONFIG_FIRST_STROBE_EDGE + 3, strobe_edge, 3);
             wait_cycles(14);
             expected_accept = (strobe_edge >= CONFIG_FIRST_STROBE_EDGE) ? 1 : 0;
             check_accept_count(accepted_before, expected_accept, "config-ready boundary");
@@ -1202,6 +1300,8 @@ module tb_enigma;
     endtask
 
     // Invalid rotor select (5,6,7) must behave like rotor I.  KI-2 covers select 5.
+    // the RTL now clamps every select >= 5 to rotor I, so KI-2 no longer applies: all of 5, 6, 7 are
+    //  ordinary tests and a failure is reported as an unexpected FAIL.
     task automatic invalid_select_test(input integer slot, input integer select_value);
         integer s1, s2, s3;
         begin
@@ -1210,19 +1310,22 @@ module tb_enigma;
             if (slot == 2) s2 = select_value;
             if (slot == 3) s3 = select_value;
             $sformat(name_buffer, "T3.7 Invalid rotor select %0d in slot %0d acts as rotor I", select_value, slot);
-            begin_test(name_buffer, (select_value == 5) ? 2 : 0);
+            begin_test(name_buffer, 0);
             start_machine_plain(s1, s2, s3, 12, 14, 13);
+            check_cfg_err_flag(1, "invalid select must raise cfg_err"); 
             encrypt_alphabet;                                 // passes the rotor I notch (Q) during the run
+            check_cfg_err_flag(1, "cfg_err still set after the run");   
             end_test;
         end
     endtask
 
     // Unused plug endpoint: 'which_end' 1=cable1.A 2=cable1.B 3=cable2.A 4=cable2.B.  KI-1.
+    // the RTL now sanitises half-used cables at load time (B := A), so KI-1 no longer applies.
     task automatic unused_endpoint_test(input integer which_end);
         integer code, a1, b1, a2, b2;
         begin
             $sformat(name_buffer, "T3.8 Unused plug endpoint (code 26..31), end #%0d", which_end);
-            begin_test(name_buffer, 1);
+            begin_test(name_buffer, 0);
             for (code = 26; code <= 31; code = code + 1) begin
                 a1 = NO_CABLE; b1 = NO_CABLE; a2 = NO_CABLE; b2 = NO_CABLE;
                 case (which_end)
@@ -1233,6 +1336,35 @@ module tb_enigma;
                 endcase
                 start_machine(2, 1, 0, 3, 7, 11, a1, b1, a2, b2);
                 encrypt_alphabet;                             // letters A,B,F show any unintended swap
+            end
+            end_test;
+        end
+    endtask
+
+    //  T3.8 only reaches cables 1 and 2.  The plug bytes are shifted into a 100-bit register and each
+    //  pair is sanitised when its B letter arrives, so check the SAME half-used-cable rule on all ten
+    //  cables, both orders, at both edges of the invalid range (26 and 31).  The valid end is letter H(7);
+    //  a half-used cable must be a no-op, so any swap involving H shows up in the alphabet run.
+    task automatic half_used_cable_test(input integer cable_index);
+        integer code, which_end;
+        begin
+            $sformat(name_buffer, "T3.11 Half-used cable #%0d: one end 26 or 31, other end letter H", cable_index + 1);
+            begin_test(name_buffer, 0);
+            for (code = 26; code <= 31; code = code + 5) begin
+                for (which_end = 0; which_end < 2; which_end = which_end + 1) begin
+                    ena = 1'b1;
+                    set_config_bytes_from_fields(2, 1, 0, 3, 7, 11, NO_CABLE, NO_CABLE, NO_CABLE, NO_CABLE);
+                    if (which_end == 0) begin
+                        cfg_drive_byte[3 + 2*cable_index] = {3'b000, 5'd7};
+                        cfg_drive_byte[4 + 2*cable_index] = {3'b000, code[4:0]};
+                    end else begin
+                        cfg_drive_byte[3 + 2*cable_index] = {3'b000, code[4:0]};
+                        cfg_drive_byte[4 + 2*cable_index] = {3'b000, 5'd7};
+                    end
+                    apply_reset(2);
+                    load_configuration;
+                    encrypt_alphabet;
+                end
             end
             end_test;
         end
@@ -1252,6 +1384,11 @@ module tb_enigma;
             end_test;
 
             for (k = 0; k <= 8; k = k + 1) config_timing_test(k);
+            // boundary sweep around the config-ready edge.  R19..R21 must be dropped (config not loaded
+            //  when the DUT decides), R23..R25 must be accepted.  R22 (same edge as the last config byte)
+            //  is deliberately skipped: the spec does not say whether that request is accepted.
+            for (k = CONFIG_FIRST_STROBE_EDGE - 4; k <= CONFIG_FIRST_STROBE_EDGE + 2; k = k + 1)
+                if (k != CONFIG_FIRST_STROBE_EDGE - 1) config_timing_test(k);
 
             begin_test("T3.4 Config bytes on uio_in after load do not change the config", 0);
             start_machine(2, 1, 0, 5, 9, 13, 4, 17, 9, 22);
@@ -1275,12 +1412,12 @@ module tb_enigma;
             position_clamp_test(3);
 
             for (k = 1; k <= 3; k = k + 1) begin
-                invalid_select_test(k, 5);       // KI-2 expected to fail today
+                invalid_select_test(k, 5);      
                 invalid_select_test(k, 6);
                 invalid_select_test(k, 7);
             end
 
-            for (k = 1; k <= 4; k = k + 1) unused_endpoint_test(k);   // KI-1 expected to fail today
+            for (k = 1; k <= 4; k = k + 1) unused_endpoint_test(k); 
 
             begin_test("T3.9 Both ends of a cable unused (26..31) means no cable", 0);
             for (c1 = 26; c1 <= 31; c1 = c1 + 5) begin
@@ -1290,6 +1427,8 @@ module tb_enigma;
                 end
             end
             end_test;
+
+            for (k = 0; k < 10; k = k + 1) half_used_cable_test(k); 
         end
     endtask
 
@@ -1474,6 +1613,8 @@ module tb_enigma;
             plugboard_scenario("only cable 2 (J-W)", NO_CABLE, NO_CABLE, 9, 22);
             plugboard_scenario("both cables (A-Z and M-N)", 0, 25, 12, 13);
             plugboard_scenario("endpoints written in reverse order", 17, 4, 22, 9);
+            //both ends the same letter: a ^ b == 0, so the cable must be a no-op (not a swap with itself)
+            plugboard_scenario("identical endpoints (E-E, J-J) are a no-op", 4, 4, 9, 9);
 
             plug_byte_junk_bits = 3'b111;
             plugboard_scenario("junk on uio_in[7:5] of plug bytes is ignored", 4, 17, 9, 22);
@@ -1679,6 +1820,159 @@ module tb_enigma;
         end
     endtask
 
+    // ---------------- T8: invalid rotor-select error flag (cfg_err = uo_out[5]) ----------------
+    // One reset + config with the given raw 3-bit selects.  cfg_err must be:
+    //   0 after reset, (slot1>=5 || slot2>=5) right after R0, (any >= 5) right after R1, and then unchanged.
+    task automatic cfg_err_check_combo(input integer sel1, input integer sel2, input integer sel3);
+        integer exp_after_r0, exp_after_r1;
+        begin
+            exp_after_r0 = ((sel1 >= 5) || (sel2 >= 5)) ? 1 : 0;
+            exp_after_r1 = ((sel1 >= 5) || (sel2 >= 5) || (sel3 >= 5)) ? 1 : 0;
+            ena = 1'b1;
+            set_config_bytes_from_fields(sel1, sel2, sel3, 3, 5, 7, NO_CABLE, NO_CABLE, NO_CABLE, NO_CABLE);
+            apply_reset(2);
+            $sformat(cfg_label, "sel=%0d/%0d/%0d after reset", sel1, sel2, sel3);
+            check_cfg_err_flag(0, cfg_label);
+            uio_in = cfg_drive_byte[0];
+            next_cycle;                                        // R0 has been sampled
+            $sformat(cfg_label, "sel=%0d/%0d/%0d after R0", sel1, sel2, sel3);
+            check_cfg_err_flag(exp_after_r0, cfg_label);
+            uio_in = cfg_drive_byte[1];
+            next_cycle;                                        // R1 has been sampled (slot3 now complete)
+            $sformat(cfg_label, "sel=%0d/%0d/%0d after R1", sel1, sel2, sel3);
+            check_cfg_err_flag(exp_after_r1, cfg_label);
+            drive_config_edge_range(2, CONFIG_BYTE_COUNT + 1);  // remaining bytes, same length as load_configuration
+            $sformat(cfg_label, "sel=%0d/%0d/%0d config done", sel1, sel2, sel3);
+            check_cfg_err_flag(exp_after_r1, cfg_label);
+            encrypt_message(2);                                // cipher runs on (clamped to rotor I)
+            $sformat(cfg_label, "sel=%0d/%0d/%0d after letters", sel1, sel2, sel3);
+            check_cfg_err_flag(exp_after_r1, cfg_label);
+        end
+    endtask
+
+    task automatic cfg_err_exhaustive_test;
+        integer a, b, c;
+        begin
+            begin_test("T8.1 cfg_err for all 512 select combinations: set iff any select >= 5", 0);
+            for (a = 0; a < 8; a = a + 1)
+                for (b = 0; b < 8; b = b + 1)
+                    for (c = 0; c < 8; c = c + 1)
+                        cfg_err_check_combo(a, b, c);
+            end_test;
+        end
+    endtask
+
+    task automatic cfg_err_reset_test(input integer reset_cycles);
+        begin
+            $sformat(name_buffer, "T8.2 cfg_err cleared by a %0d-cycle reset; a valid config then keeps it 0", reset_cycles);
+            begin_test(name_buffer, 0);
+            start_machine_plain(6, 5, 7, 3, 4, 5);              // all three selects invalid
+            check_cfg_err_flag(1, "set by the invalid config");
+            encrypt_message(3);
+            check_cfg_err_flag(1, "still set after encryption");
+            set_config_bytes_from_fields(2, 1, 0, 3, 4, 5, NO_CABLE, NO_CABLE, NO_CABLE, NO_CABLE);
+            apply_reset(reset_cycles);
+            check_cfg_err_flag(0, "cleared by reset");
+            check_outputs_are_zero("whole output after reset");
+            load_configuration;
+            check_cfg_err_flag(0, "valid config after reset");
+            encrypt_message(3);
+            check_cfg_err_flag(0, "still 0 after encryption");
+            end_test;
+        end
+    endtask
+
+    // Invalid select in slot 'slot' must give exactly the ciphertext of an explicit rotor I in that slot.
+    // This does not use the reference model: two DUT runs are compared with each other.
+    task automatic invalid_select_equivalence_test(input integer slot, input integer select_value);
+        integer i;
+        begin
+            $sformat(name_buffer, "T8.6 Select %0d in slot %0d = rotor I ciphertext, and raises cfg_err", select_value, slot);
+            begin_test(name_buffer, 0);
+            case (slot)
+                1:       start_machine_plain(0, 2, 4, 5, 9, 13);
+                2:       start_machine_plain(1, 0, 4, 5, 9, 13);
+                default: start_machine_plain(1, 2, 0, 5, 9, 13);
+            endcase
+            check_cfg_err_flag(0, "explicit rotor I: no flag");
+            for (i = 0; i < 26; i = i + 1) begin
+                run_single_encryption_test(i);
+                equiv_ref[i] = last_response_result;
+            end
+            case (slot)
+                1:       start_machine_plain(select_value, 2, 4, 5, 9, 13);
+                2:       start_machine_plain(1, select_value, 4, 5, 9, 13);
+                default: start_machine_plain(1, 2, select_value, 5, 9, 13);
+            endcase
+            check_cfg_err_flag(1, "invalid select: flag set");
+            for (i = 0; i < 26; i = i + 1) begin
+                run_single_encryption_test(i);
+                if (last_response_result != equiv_ref[i]) begin
+                    report_error(CAT_DATA, "invalid select does not behave exactly like rotor I");
+                    if (last_error_printed)
+                        $display("        letter    : %0d  rotor I gave %0d, invalid select gave %0d", i, equiv_ref[i], last_response_result);
+                end
+            end
+            end_test;
+        end
+    endtask
+
+    task automatic run_cfg_err_tests;
+        integer k, slot, code;
+        begin
+            section_banner("T8  Invalid rotor-select flag (cfg_err on uo_out[5])");
+
+            cfg_err_exhaustive_test;
+
+            cfg_err_reset_test(1);
+            cfg_err_reset_test(2);
+            cfg_err_reset_test(10);
+
+            begin_test("T8.3 Invalid select bytes on the bus AFTER config load do not set cfg_err", 0);
+            start_machine(2, 1, 0, 5, 9, 13, 4, 17, 9, 22);
+            encrypt_message(2);
+            set_config_bytes_from_fields(7, 6, 5, 20, 1, 2, 0, 25, 1, 24);   // invalid selects on the bus
+            drive_config_edges(CONFIG_BYTE_COUNT + 1, -1, 0);
+            check_cfg_err_flag(0, "flag after replayed config on bus");
+            encrypt_message(3);
+            uio_in = 8'hFF;                                    // 30 more edges of all-ones noise
+            wait_cycles(30);
+            uio_in = IDLE_UIO_VALUE;
+            check_cfg_err_flag(0, "flag after bus noise");
+            encrypt_message(2);
+            end_test;
+
+            begin_test("T8.4 Invalid select bytes on the bus while rst_n=0 do not set cfg_err", 0);
+            ena = 1'b1;
+            set_config_bytes_from_fields(2, 1, 0, 3, 4, 5, NO_CABLE, NO_CABLE, NO_CABLE, NO_CABLE);
+            rst_n  = 1'b0;
+            uio_in = 8'hFF;                                    // slot1=7, slot2=7, slot3 low bits=3 (invalid if sampled)
+            drive_ui(hold_strobe_during_config, 0);
+            wait_cycles(4);
+            check_cfg_err_flag(0, "bus noise during reset");
+            rst_n = 1'b1;
+            load_configuration;                                // R0.. carry the valid configuration
+            check_cfg_err_flag(0, "valid config after noisy reset");
+            encrypt_message(3);
+            end_test;
+
+            begin_test("T8.5 Invalid positions and plug endpoints (26..31) do NOT set cfg_err", 0);
+            for (code = 26; code <= 31; code = code + 1) begin
+                start_machine_plain(2, 1, 0, code, code, code);
+                check_cfg_err_flag(0, "invalid start positions");
+                encrypt_message(2);
+                start_machine(2, 1, 0, 3, 7, 11, code, 1, 5, code);
+                check_cfg_err_flag(0, "invalid plug endpoints");
+                encrypt_message(2);
+            end
+            end_test;
+
+            for (slot = 1; slot <= 3; slot = slot + 1)
+                for (k = 5; k <= 7; k = k + 1)
+                    invalid_select_equivalence_test(slot, k);
+        end
+    endtask
+
     // =========================================================================
     // 12. RANDOMISED TESTS  (seeded, reproducible; scoreboard does all checking)
     // =========================================================================
@@ -1773,6 +2067,7 @@ module tb_enigma;
             known_issue_failures = 0; unexpected_failures = 0; errors_in_known_issue_tests = 0;
             ki1_failed = 1'b0; ki2_failed = 1'b0;
             current_test_name = "(none)"; current_known_issue_id = 0; errors_at_test_start = 0;
+            cfg_label = "(none)";
             encrypted_chars_checked = 0; echo_chars_checked = 0; known_answer_checks = 0;
             output_cycles_checked = 0; responses_completed = 0; last_response_result = -1;
             random_txn_index = 0; random_transactions_sent = 0; random_phase_active = 1'b0;
@@ -1783,9 +2078,12 @@ module tb_enigma;
             pred_request_letter = 0; pred_request_cycle = 0; pred_request_txn = 0;
             pred_pending_cipher = 0; pred_cipher = 0;
             exp_valid = 1'b0; exp_result = 5'd0; exp_changed_this_edge = 1'b0;
+            exp_cfg_err = 1'b0; pred_last_edge_in_reset = 1'b0;
             last_published_was_encrypt = 1'b0; visible_change = 1'b0;
             prev_valid = 1'b0; prev_result = 5'd0; prev_uo_out = 8'h00;
+            prev_cfg_err = 1'b0; mon_cfg_err = 1'b0; mon_uo_no_err = 8'h00;
             for (i = 0; i < 23; i = i + 1) begin cfg_byte[i] = 8'h00; cfg_drive_byte[i] = 8'h00; end
+            for (i = 0; i < 26; i = i + 1) equiv_ref[i] = 0;
             fifo_clear;
             ref_build_tables;
             ref_set_config(0, 1, 2, 0, 0, 0, NO_CABLE, NO_CABLE, NO_CABLE, NO_CABLE);
@@ -1873,6 +2171,7 @@ module tb_enigma;
         run_stepping_tests;           // T5
         run_plugboard_tests;          // T6
         run_protocol_tests;           // T7
+        run_cfg_err_tests;            // T8  
         run_random_tests(random_config_count, random_letters_per_config);  // T9
 
         print_final_summary;
