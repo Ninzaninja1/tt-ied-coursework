@@ -80,6 +80,12 @@ module tt_um_ninzaninja1_ied_coursework (
             for (pb_i = 0; pb_i < 26; pb_i = pb_i + 1) begin
                 plug_map[pb_i] <= pb_i[4:0];
             end
+        end else if (!config_loaded && (config_counter >= 5'd4) && ~config_counter[0]) begin
+            // Bytes 3..22: odd counter = letter A (stored in pending_a), even counter = letter B
+            if (pending_a < 5'd26 && uio_in[4:0] < 5'd26) begin
+                plug_map[pending_a]    <= uio_in[4:0];
+                plug_map[uio_in[4:0]] <= pending_a;
+            end
         end
     end
 
@@ -135,15 +141,7 @@ module tt_um_ninzaninja1_ied_coursework (
                     pos2 <= ({uio_in[2:0], pos2[1:0]} < 5'd26) ? {uio_in[2:0], pos2[1:0]} : 5'd0;
                 end
 
-                default: begin
-                    // Bytes 3..22: odd counter = letter A, even counter = letter B
-                    if (~config_counter[0]) begin
-                        if (pending_a < 5'd26 && uio_in[4:0] < 5'd26) begin
-                            plug_map[pending_a]    <= uio_in[4:0];
-                            plug_map[uio_in[4:0]] <= pending_a;
-                        end
-                    end
-                end
+                default: ;
             endcase
 
         end else if (rst_n && go && letter_ok) begin
@@ -196,7 +194,7 @@ module tt_um_ninzaninja1_ied_coursework (
         input [4:0] b;
         reg [5:0] d;
         begin
-            mod26_add = (s >= 6'd26) ? s - 6'd26 : s[4:0];
+            mod26_sub = (a >= b) ? (a - b) : (a + 5'd26 - b);
         end
     endfunction
 
