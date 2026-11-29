@@ -303,7 +303,7 @@ module tt_um_ninzaninja1_ied_coursework (
             2'd0: stage_out = mod26_sub(fwd_out, curr_pos);
             2'd1: stage_out = refl_out;
             2'd2: stage_out = mod26_sub(inv_out, curr_pos);
-            default: stage_out = 5'dx
+            default: stage_out = 5'dx;
         endcase
     end
 
