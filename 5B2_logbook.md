@@ -83,7 +83,12 @@ After trying to synthesise the design using liberlane on github, the utilisation
 - There are 2 copies, plug_in and plug_out so has 20 comparisions and 20 range checks twice.
 - Massive register to store plugs (100 bits)
 So to fix this, I will have only one plugboard instance.
-Optmised plugboard logic through XOR comparison with the help of AI, so I don't use a N to 1 mux which uses a lot of area.
+Optmised plugboard logic through XOR comparison with the help of AI, so I don't use a N to 1 mux which uses a lot of area. 
 
 # 29/11/26
-Added a flag that checks for errors in configuration and toggles a valid bit at the output to inform user about incorrect inputs. So now has a validition for the letter and for the rotors
+Added a flag that checks for errors in configuration and toggles a valid bit at the output to inform user about incorrect inputs. So now has a validition for the letter and for the rotors.
+
+After synthesising the area is now currently on 95% and the detailed placement failed in librelane, so even more space optimisation is required.
+
+Change the rotor_luts.vh case tables to have a don't care value as default rather than the input which saves space as the values can be decide to optimise for space.
+

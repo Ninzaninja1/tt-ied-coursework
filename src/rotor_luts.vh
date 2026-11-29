@@ -45,7 +45,7 @@
             5'd23 : I = 5'd17; // x -> r
             5'd24 : I = 5'd2;  // y -> c
             5'd25 : I = 5'd9;  // z -> j
-            default : I = lut_in;
+            default : I = 5'dx;
         endcase
     end
     endfunction
@@ -82,7 +82,7 @@
             5'd23 : II = 5'd21; // x -> v
             5'd24 : II = 5'd14; // y -> o
             5'd25 : II = 5'd4;  // z -> e
-            default : II = lut_in;
+            default : II = 5'dx;
         endcase
     end 
     endfunction
@@ -119,7 +119,7 @@
             5'd23 : III = 5'd18; // x -> s
             5'd24 : III = 5'd16; // y -> q
             5'd25 : III = 5'd14; // z -> o
-            default : III = lut_in;
+            default : III = 5'dx; 
         endcase
     end
     endfunction
@@ -156,7 +156,7 @@
             5'd23 : IV = 5'd12; // x -> m
             5'd24 : IV = 5'd22; // y -> w
             5'd25 : IV = 5'd1;  // z -> b
-            default : IV = lut_in;
+            default : IV = 5'dx;
         endcase
     end
     endfunction
@@ -193,7 +193,7 @@
             5'd23 : V = 5'd4;  // x -> e
             5'd24 : V = 5'd2;  // y -> c
             5'd25 : V = 5'd10; // z -> k
-            default : V = lut_in;
+            default : V = 5'dx; // mapping to don't care
         endcase
     end
     endfunction
@@ -231,7 +231,7 @@
             5'd23 : apply_reflector = 5'd9;  // x -> j
             5'd24 : apply_reflector = 5'd0;  // y -> a
             5'd25 : apply_reflector = 5'd19; // z -> t
-            default : apply_reflector = lut_in;
+            default : apply_reflector = 5'dx;
         endcase
     end
     endfunction
@@ -268,7 +268,7 @@
 			5'd23 : I_inv = 5'd16;
 			5'd24 : I_inv = 5'd14;
 			5'd25 : I_inv = 5'd9;
-			default: I_inv = lut_in;
+			default: I_inv = 5'dx
 		endcase
 	end
 	endfunction
@@ -303,7 +303,7 @@
 			5'd23 : II_inv = 5'd8;
 			5'd24 : II_inv = 5'd21;
 			5'd25 : II_inv = 5'd18;
-			default: II_inv = lut_in;
+			default: II_inv = 5'dx
 		endcase
 	end
 	endfunction
@@ -338,7 +338,7 @@
 			5'd23 : III_inv = 5'd10;
 			5'd24 : III_inv = 5'd14;
 			5'd25 : III_inv = 5'd12;
-			default: III_inv = lut_in;
+			default: III_inv = 5'dx
 		endcase
 	end
 	endfunction
@@ -373,7 +373,7 @@
 			5'd23 : IV_inv = 5'd14;
 			5'd24 : IV_inv = 5'd8;
 			5'd25 : IV_inv = 5'd5;
-			default: IV_inv = lut_in;
+			default: IV_inv = 5'dx
 		endcase
 	end
 	endfunction
@@ -408,7 +408,7 @@
 			5'd23 : V_inv = 5'd15;
 			5'd24 : V_inv = 5'd7;
 			5'd25 : V_inv = 5'd1;
-			default: V_inv = lut_in;
+			default: V_inv = 5'dx
 		endcase
 	end
 	endfunction
@@ -425,7 +425,7 @@
                 3'b010: apply_rotor = III(lut_in);
                 3'b011: apply_rotor = IV(lut_in);
                 3'b100: apply_rotor = V(lut_in);
-                default: apply_rotor = lut_in;
+                default: apply_rotor = 5'dx;
             endcase
         end
     endfunction
@@ -440,7 +440,7 @@
                 3'b010: apply_rotor_inv = III_inv(letter_out);
                 3'b011: apply_rotor_inv = IV_inv(letter_out);
                 3'b100: apply_rotor_inv = V_inv(letter_out);
-                default: apply_rotor_inv = letter_out;
+                default: apply_rotor_inv = 5'dx
             endcase
         end
     endfunction
@@ -454,7 +454,7 @@
                 3'b010: notch_of = 5'd21; // III: V
                 3'b011: notch_of = 5'd9;  // IV: J
                 3'b100: notch_of = 5'd25; // V: Z
-                default: notch_of = 5'd26;
+                default: notch_of = 5'dx;
             endcase
         end
     endfunction

@@ -154,12 +154,10 @@ module tt_um_ninzaninja1_ied_coursework (
         end else if (!config_loaded) begin
             case (config_counter)
                 5'd0: begin
-                    // CLAUDE: slot1 / slot2 are complete in byte 0
                     if (uio_in[2:0] >= 3'd5 || uio_in[5:3] >= 3'd5)
                         config_error <= 1'b1;
                 end
                 5'd1: begin
-                    // CLAUDE: slot3 is only complete now (bit 2 arrives in byte 1)
                     if ({uio_in[0], slot3_sel[1:0]} >= 3'd5)
                         config_error <= 1'b1;
                 end
@@ -178,7 +176,7 @@ module tt_um_ninzaninja1_ied_coursework (
         begin
             s = {1'b0, a} + {1'b0, b};
 
-            if (s >= 6'd26)
+            if (s > 6'd25)
                 mod26_add = s[4:0] - 5'd26;
             else
                 mod26_add = s[4:0];
@@ -192,7 +190,7 @@ module tt_um_ninzaninja1_ied_coursework (
         begin
             d = {1'b0, a} + 6'd26 - {1'b0, b};
 
-            if (d >= 6'd26)
+            if (d > 6'd25)
                 mod26_sub = d[4:0] - 5'd26;
             else
                 mod26_sub = d[4:0];
@@ -227,7 +225,6 @@ module tt_um_ninzaninja1_ied_coursework (
     // ------------------------------------------------------------------
     reg [4:0] mid; // intermediate value that keeps getting replaced
     reg [2:0] cnt; // counter for which stage
-    // CLAUDE: 'state' reg and IDLE/ROT localparams moved up above the config block
     reg [4:0] result;
     reg valid;
 
@@ -283,7 +280,6 @@ module tt_um_ninzaninja1_ied_coursework (
                 curr_pos  = pos1;
             end
 
-            // cnt 7 is the plugboard output stage: the rotor datapath is not used
             default: begin
                 curr_segment = 2'd0;
                 curr_rotor_slot  = slot1_sel;
@@ -307,7 +303,7 @@ module tt_um_ninzaninja1_ied_coursework (
             2'd0: stage_out = mod26_sub(fwd_out, curr_pos);
             2'd1: stage_out = refl_out;
             2'd2: stage_out = mod26_sub(inv_out, curr_pos);
-            default: stage_out = mid;
+            default: stage_out = 5'dx
         endcase
     end
 
