@@ -29,6 +29,8 @@ module tt_um_ninzaninja1_ied_coursework (
     output wire [7:0] uio_out
 );
 
+    localparam [1:0] IDLE = 2'd0, ROT = 2'd1;
+
     reg [4:0] in;
     reg       stb1, stb2;
 
@@ -68,8 +70,6 @@ module tt_um_ninzaninja1_ied_coursework (
     reg config_error;
 
     reg [1:0] state; // either IDLE or ROT
-
-    localparam [1:0] IDLE = 2'd0, ROT = 2'd1;
 
     // ------------------------------------------------------------------
     // LUTS
@@ -118,14 +118,13 @@ module tt_um_ninzaninja1_ied_coursework (
     genvar idx;
     generate
         for (idx = 0; idx < 26; idx = idx + 1) begin : gen_plug_map
-            localparam [4:0] IDX_VAL = idx[4:0];
             always @(posedge clk) begin
                 if (!rst_n) begin
-                    plug_map[idx] <= IDX_VAL;
+                    plug_map[idx] <= idx[4:0];
                 end else if (write_pair) begin
-                    if (pending_a == IDX_VAL)
+                    if (pending_a == idx[4:0])
                         plug_map[idx] <= uio_in[4:0];
-                    else if (uio_in[4:0] == IDX_VAL)
+                    else if (uio_in[4:0] == idx[4:0])
                         plug_map[idx] <= pending_a;
                 end
             end
@@ -159,7 +158,14 @@ module tt_um_ninzaninja1_ied_coursework (
                     pos3 <= (uio_in[7:3] < 5'd26) ? uio_in[7:3] : 5'd0;
                     pos2 <= (pos2_next < 5'd26)  ? pos2_next  : 5'd0;
                 end
-                default: ;
+                default: begin
+                    slot1_sel <= slot1_sel;
+                    slot2_sel <= slot2_sel;
+                    slot3_sel <= slot3_sel;
+                    pos1      <= pos1;
+                    pos2      <= pos2;
+                    pos3      <= pos3;
+                end
             endcase
         end else if (go && letter_ok) begin
             pos1 <= pos1_inc;
@@ -179,14 +185,14 @@ module tt_um_ninzaninja1_ied_coursework (
         end else if (!config_loaded) begin
             case (config_counter)
                 5'd0: begin
-                    if (uio_in[2:0] >= 3'd5 || uio_in[5:3] >= 3'd5)
+                    if ((uio_in[2:0] >= 3'd5) || (uio_in[5:3] >= 3'd5))
                         config_error <= 1'b1;
                 end
                 5'd1: begin
                     if (slot3_next >= 3'd5)
                         config_error <= 1'b1;
                 end
-                default: ;
+                default: config_error <= config_error;
             endcase
         end
     end
@@ -353,6 +359,7 @@ module tt_um_ninzaninja1_ied_coursework (
     assign uio_out = 8'd0;
 
     // Unused inputs
-    wire _unused = &{1'b0, ui_in[6:5], uio_in[7:5], 1'b0};
+    wire _unused_ui  = ^ui_in[6:5];
+    wire _unused_uio = ^uio_in[7:5];
 
 endmodule
