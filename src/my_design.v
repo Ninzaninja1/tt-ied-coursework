@@ -13,17 +13,7 @@
 //
 //  slot1 = right (fast) rotor
 //
-//  Plugboard: up to 10 cables, each swaps two letters (A<->B and B<->A).
-//  All 20 plug bytes must always be sent. To leave a cable unused, send a
-//  letter code >= 26 (e.g. 31) for either end of it.
-//
-//  Area optimisations vs. the original:
-//   1. ONE shared plugboard instance (input side in IDLE, output side at cnt 7)
-//   2. Plugboard = OR of masked XOR deltas (no priority chain, no muxes)
-//   3. Unused / half-used cables are sanitised ONCE at load time (B := A makes
-//      the cable a no-op because a ^ b == 0), so no >=26 compares per lookup
-//   4. config_reg and config_done removed: bytes are written straight into
-//      slot*_sel / pos* (sanitised at load time)
+//  Plugboard: up to 10 cables, each swaps two letters (A<->B and B<->A). All 20 plug bytes must always be sent. To leave a cable unused, send a letter code >= 26 (e.g. 31) for either end of it.
 // =============================================================================
 
 module tt_um_ninzaninja1_ied_coursework (
@@ -54,6 +44,7 @@ module tt_um_ninzaninja1_ied_coursework (
     // ------------------------------------------------------------------
     // Config state
     // ------------------------------------------------------------------
+    
     // All 10 cables in one register, 5 bits per letter so i = 0 is cable 1
     // cable i letter A = plug_reg[10*i]
     // cable i letter B = plug_reg[10*i + 5]      
@@ -68,6 +59,9 @@ module tt_um_ninzaninja1_ied_coursework (
 
     reg [4:0] pos1, pos2, pos3; // rotor offsets
 
+    // set if any rotor select (>= 5) was invalid during config; shown on uo_out[5]
+    reg config_error;
+
     always @(posedge clk) begin
         if (!rst_n) begin
             config_counter <= 5'd0;
@@ -78,6 +72,99 @@ module tt_um_ninzaninja1_ied_coursework (
                 config_loaded <= 1'b1;
             else
                 config_counter <= config_counter + 5'd1;
+        end
+    end
+
+    reg [1:0] state; // either IDLE or ROT
+
+    localparam [1:0] IDLE = 2'd0, ROT  = 2'd1;
+
+    // ------------------------------------------------------------------
+    // LUTS
+    // ------------------------------------------------------------------
+    `include "rotor_luts.vh"
+
+    // ------------------------------------------------------------------
+    // Rotor stepping
+    // ------------------------------------------------------------------
+    wire notch1 = (pos1 == notch_of(slot1_sel));
+    wire notch2 = (pos2 == notch_of(slot2_sel));
+
+    wire [4:0] pos1_inc = (pos1 == 5'd25) ? 5'd0 : pos1 + 5'd1;
+    wire [4:0] pos2_inc = (pos2 == 5'd25) ? 5'd0 : pos2 + 5'd1;
+    wire [4:0] pos3_inc = (pos3 == 5'd25) ? 5'd0 : pos3 + 5'd1;
+
+    wire go = trig & ena & config_loaded & (state == IDLE);
+
+    // ------------------------------------------------------------------
+    // Config load (rotor selects, positions, plugboard) + rotor stepping.
+    // ------------------------------------------------------------------
+    always @(posedge clk) begin
+        if (rst_n && !config_loaded) begin
+            case (config_counter)
+                5'd0: begin
+                    slot1_sel <= (uio_in[2:0] < 3'd5) ? uio_in[2:0] : 3'd0; 
+                    slot2_sel <= (uio_in[5:3] < 3'd5) ? uio_in[5:3] : 3'd0;
+                    slot3_sel <= {1'b0, uio_in[7:6]};   // top bit comes in byte 1
+                end
+
+                5'd1: begin
+                    pos1      <= (uio_in[5:1] < 5'd26) ? uio_in[5:1] : 5'd0;
+                    pos2      <= {3'd0, uio_in[7:6]};   // pos2[1:0], upper bits in byte 2
+                    slot3_sel <= ({uio_in[0], slot3_sel[1:0]} < 3'd5) ? {uio_in[0], slot3_sel[1:0]} : 3'd0;
+                end
+
+                5'd2: begin
+                    pos3 <= (uio_in[7:3] < 5'd26) ? uio_in[7:3] : 5'd0;
+                    pos2 <= ({uio_in[2:0], pos2[1:0]} < 5'd26) ? {uio_in[2:0], pos2[1:0]} : 5'd0;
+                end
+
+                default: begin
+                    // bytes 3 to 22 are the 20 plug letters
+                    // odd bytes = letter A & even = letter B.
+                    if (!config_counter[0]) begin
+                        // letter A is at plug_reg[99:95].
+                        // If either end is >= 26, set B = A so invalid
+                        if (uio_in[4:0] >= 5'd26 || plug_reg[99:95] >= 5'd26)
+                            plug_reg <= {plug_reg[99:95], plug_reg[99:95], plug_reg[94:5]};
+                        else
+                            plug_reg <= {uio_in[4:0], plug_reg[99:95], plug_reg[94:5]};
+                    end else begin
+                        plug_reg <= {uio_in[4:0], plug_reg[99:5]};
+                    end
+                end
+            endcase
+
+        end else if (rst_n && go && letter_ok) begin
+            // Step first, then process the current character.
+            pos1 <= pos1_inc;
+            if (notch1 | notch2)
+                pos2 <= pos2_inc; // double step
+            if (notch2)
+                pos3 <= pos3_inc;
+        end
+    end
+
+    // ------------------------------------------------------------------
+    // Check the inputs for rotor select  
+    // ------------------------------------------------------------------
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            config_error <= 1'b0;
+        end else if (!config_loaded) begin
+            case (config_counter)
+                5'd0: begin
+                    // CLAUDE: slot1 / slot2 are complete in byte 0
+                    if (uio_in[2:0] >= 3'd5 || uio_in[5:3] >= 3'd5)
+                        config_error <= 1'b1;
+                end
+                5'd1: begin
+                    // CLAUDE: slot3 is only complete now (bit 2 arrives in byte 1)
+                    if ({uio_in[0], slot3_sel[1:0]} >= 3'd5)
+                        config_error <= 1'b1;
+                end
+                default: ;
+            endcase
         end
     end
 
@@ -136,20 +223,13 @@ module tt_um_ninzaninja1_ied_coursework (
     endfunction
 
     // ------------------------------------------------------------------
-    // LUTS
-    // ------------------------------------------------------------------
-    `include "rotor_luts.vh"
-
-    // ------------------------------------------------------------------
     // Stages of machine
     // ------------------------------------------------------------------
     reg [4:0] mid; // intermediate value that keeps getting replaced
     reg [2:0] cnt; // counter for which stage
-    reg [1:0] state; // either IDLE or ROT
+    // CLAUDE: 'state' reg and IDLE/ROT localparams moved up above the config block
     reg [4:0] result;
     reg valid;
-
-    localparam [1:0] IDLE = 2'd0, ROT  = 2'd1;
 
     reg [1:0] curr_segment; // 2'd0 forward, 2'd1 reflector, 2'd2 inverse
     reg [2:0] curr_rotor_slot; // which rotor slot to use
@@ -233,72 +313,11 @@ module tt_um_ninzaninja1_ied_coursework (
 
     // ------------------------------------------------------------------
     // Plugboard
-    // IDLE        : in -> plugboard -> mid
-    // ROT, cnt==7 : mid -> plugboard -> result
+    // IDLE        in -> plugboard -> mid
+    // ROT(final)  mid -> plugboard -> result
     // ------------------------------------------------------------------
     wire [4:0] plug_x = (state == IDLE) ? in : mid;
     wire [4:0] plug_y = plugboard(plug_x, plug_reg);
-
-    // ------------------------------------------------------------------
-    // Rotor stepping
-    // ------------------------------------------------------------------
-    wire notch1 = (pos1 == notch_of(slot1_sel));
-    wire notch2 = (pos2 == notch_of(slot2_sel));
-
-    wire [4:0] pos1_inc = (pos1 == 5'd25) ? 5'd0 : pos1 + 5'd1;
-    wire [4:0] pos2_inc = (pos2 == 5'd25) ? 5'd0 : pos2 + 5'd1;
-    wire [4:0] pos3_inc = (pos3 == 5'd25) ? 5'd0 : pos3 + 5'd1;
-
-    wire go = trig & ena & config_loaded & (state == IDLE);
-
-    // ------------------------------------------------------------------
-    // Config load (rotor selects, positions, plugboard) + rotor stepping.
-    // ------------------------------------------------------------------
-    always @(posedge clk) begin
-        if (rst_n && !config_loaded) begin
-            case (config_counter)
-                5'd0: begin
-                    slot1_sel <= (uio_in[2:0] < 3'd5) ? uio_in[2:0] : 3'd0; // TODO: does this get flagged later
-                    slot2_sel <= (uio_in[5:3] < 3'd5) ? uio_in[5:3] : 3'd0;
-                    slot3_sel <= {1'b0, uio_in[7:6]};   // top bit comes in byte 1
-                end
-
-                5'd1: begin
-                    pos1      <= (uio_in[5:1] < 5'd26) ? uio_in[5:1] : 5'd0;
-                    pos2      <= {3'd0, uio_in[7:6]};   // pos2[1:0], upper bits in byte 2
-                    slot3_sel <= ({uio_in[0], slot3_sel[1:0]} < 3'd5) ? {uio_in[0], slot3_sel[1:0]} : 3'd0;
-                end
-
-                5'd2: begin
-                    pos3 <= (uio_in[7:3] < 5'd26) ? uio_in[7:3] : 5'd0;
-                    pos2 <= ({uio_in[2:0], pos2[1:0]} < 5'd26) ? {uio_in[2:0], pos2[1:0]} : 5'd0;
-                end
-
-                default: begin
-                    // bytes 3 to 22 are the 20 plug letters
-                    // odd bytes = letter A & even = letter B.
-                    if (!config_counter[0]) begin
-                        // letter A is at plug_reg[99:95].
-                        // If either end is >= 26, set B = A so invalid
-                        if (uio_in[4:0] >= 5'd26 || plug_reg[99:95] >= 5'd26)
-                            plug_reg <= {plug_reg[99:95], plug_reg[99:95], plug_reg[94:5]};
-                        else
-                            plug_reg <= {uio_in[4:0], plug_reg[99:95], plug_reg[94:5]};
-                    end else begin
-                        plug_reg <= {uio_in[4:0], plug_reg[99:5]};
-                    end
-                end
-            endcase
-
-        end else if (rst_n && go && letter_ok) begin
-            // Step first, then process the current character.
-            pos1 <= pos1_inc;
-            if (notch1 | notch2)
-                pos2 <= pos2_inc; // double step
-            if (notch2)
-                pos3 <= pos3_inc;
-        end
-    end
 
     // ------------------------------------------------------------------
     // Machine state
@@ -350,7 +369,7 @@ module tt_um_ninzaninja1_ied_coursework (
     // ------------------------------------------------------------------
     // Outputs
     // ------------------------------------------------------------------
-    assign uo_out  = {valid, 2'b00, result};
+    assign uo_out  = {valid, 1'b0, config_error, result}; 
     assign uio_oe  = 8'd0;
     assign uio_out = 8'd0;
 

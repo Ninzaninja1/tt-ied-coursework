@@ -84,3 +84,6 @@ After trying to synthesise the design using liberlane on github, the utilisation
 - Massive register to store plugs (100 bits)
 So to fix this, I will have only one plugboard instance.
 Optmised plugboard logic through XOR comparison with the help of AI, so I don't use a N to 1 mux which uses a lot of area.
+
+# 29/11/26
+Added a flag that checks for errors in configuration and toggles a valid bit at the output to inform user about incorrect inputs. So now has a validition for the letter and for the rotors
