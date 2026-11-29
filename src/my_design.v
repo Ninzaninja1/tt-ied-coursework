@@ -185,13 +185,10 @@ module tt_um_ninzaninja1_ied_coursework (
         input [4:0] b;
         reg [5:0] s;
         begin
-            s = {1'b0, a} + {1'b0, b};
-
-            if (s > 6'd25)
-                mod26_add = s[4:0] - 5'd26;
-            else
-                mod26_add = s[4:0];
+            s = a + b;
+            mod26_add = (s >= 6'd26) ? s - 6'd26 : s[4:0];
         end
+
     endfunction
 
     function [4:0] mod26_sub;
@@ -199,12 +196,7 @@ module tt_um_ninzaninja1_ied_coursework (
         input [4:0] b;
         reg [5:0] d;
         begin
-            d = {1'b0, a} + 6'd26 - {1'b0, b};
-
-            if (d > 6'd25)
-                mod26_sub = d[4:0] - 5'd26;
-            else
-                mod26_sub = d[4:0];
+            mod26_add = (s >= 6'd26) ? s - 6'd26 : s[4:0];
         end
     endfunction
 
