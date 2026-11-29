@@ -100,7 +100,7 @@ The mod26_add and mod26_sub, are recreated, so it needs to be shared, implementi
 
 Fixed yosys error because pending_a wire was being driven by multiple signals. Area is now 101.6% which fails the build again.
 
-Completed slight optmisation on the mudolo arithmetic, made it more flexible for the synthesiser to optmise area.
+Completed slight optmisation on the mudolo arithmetic, made it more flexible for the synthesiser to optmise area. And change forward and inverse lookups to share the same selection structure instead of making both and muxing them.
 
 I might also collapse the pos1, pos2 and pos3 into a single register as they are usually used in succession with each other, which might also save on space.
 
