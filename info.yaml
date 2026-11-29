@@ -38,7 +38,7 @@ pinout:
   uo[2]: "Letter bit [2]"
   uo[3]: "Letter bit [3]"
   uo[4]: "Letter bit [4]"
-  uo[5]: ""
+  uo[5]: "CONFIG ERROR"
   uo[6]: ""
   uo[7]: "VALID"
 
