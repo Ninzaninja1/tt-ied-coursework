@@ -274,21 +274,14 @@ module tt_um_ninzaninja1_ied_coursework (
     // ------------------------------------------------------------------
     // Rotor datapath (one stage per clock)
     // ------------------------------------------------------------------
-    wire [4:0] shifted  = mod26_add(mid, curr_pos);
-    wire [4:0] fwd_out  = apply_rotor(curr_rotor_slot, shifted);
-    wire [4:0] inv_out  = apply_rotor_inv(curr_rotor_slot, shifted);
-    wire [4:0] refl_out = apply_reflector(mid);
+    wire [4:0] shifted   = mod26_add(mid, curr_pos);
+    wire [4:0] fwd_out   = apply_rotor(curr_rotor_slot, shifted);
+    wire [4:0] inv_out   = apply_rotor_inv(curr_rotor_slot, shifted);
+    wire [4:0] refl_out  = apply_reflector(mid);
 
-    reg [4:0] stage_out;
-
-    always @(*) begin
-        case (curr_segment) // 2'd1 = reflector, 2'd2 = inverse rotor, 2'd0 = forward rotor.
-            2'd0: stage_out = mod26_sub(fwd_out, curr_pos);
-            2'd1: stage_out = refl_out;
-            2'd2: stage_out = mod26_sub(inv_out, curr_pos);
-            default: stage_out = 5'dx;
-        endcase
-    end
+    wire [4:0] rotor_raw = (curr_segment == 2'd2) ? inv_out : fwd_out;
+    wire [4:0] unshifted = mod26_sub(rotor_raw, curr_pos);
+    wire [4:0] stage_out = (curr_segment == 2'd1) ? refl_out : unshifted;
 
     // ------------------------------------------------------------------
     // Plugboard: direct 26-entry lookup (replaces 10-cable comparator tree)

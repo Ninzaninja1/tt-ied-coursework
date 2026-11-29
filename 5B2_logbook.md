@@ -94,4 +94,8 @@ Change the rotor_luts.vh case tables to have a don't care value as default rathe
 
 With these changes I am very close to getting the placement successful however I am still 0.4% away "Target density 0.9943 exceeds the maximum allowed 0.9900". After increasing the optimisation all the way up to 95 % it doesn't seem to change the error, hence the actually area needs to be optimised through RTL. And increasing the density this high leaves me with no room for CTS buffer placement.
 
-Instead of having a 100bit register, we can use a look up table instead, which is created from the config and any letters that arn't mapped to another letter just map to itself instead.
+Instead of having a 100bit register, we can use a look up table instead, which is created from the config and any letters that arn't mapped to another letter just map to itself instead. this reduced it to 93% total utilisation, but placement still require more room.
+
+The mod26_add and mod26_sub, are recreated, so it needs to be shared, implementing this into the current design to save on space. 
+
+I might also collapse the pos1, pos2 and pos3 into a single register as they are usually used in succession with each other, which might also save on space.
