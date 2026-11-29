@@ -3,18 +3,18 @@
 //    byte 0 = {slot3_sel[1:0], slot2_sel[2:0], slot1_sel[2:0]}
 //    byte 1 = {pos2[1:0], pos1[4:0], slot3_sel[2]}
 //    byte 2 = {pos3[4:0], pos2[4:2]}
-//    byte 3  = plug cable 1,  letter A   (uio_in[4:0], upper 3 bits ignored)
-//    byte 4  = plug cable 1,  letter B
-//    byte 5  = plug cable 2,  letter A
-//    byte 6  = plug cable 2,  letter B
+//    byte 3  = plug cable 1, letter A   (uio_in[4:0], upper 3 bits ignored)
+//    byte 4  = plug cable 1, letter B
+//    byte 5  = plug cable 2, letter A
+//    byte 6  = plug cable 2, letter B
 //      ...
-//    byte 21 = plug cable 10, letter A
-//    byte 22 = plug cable 10, letter B
+//    byte 11 = plug cable 5, letter A
+//    byte 12 = plug cable 5, letter B
 //
 //  slot1 = right (fast) rotor
 //
-//  Plugboard: up to 10 cables, each swaps two letters (A<->B and B<->A).
-//  All 20 plug bytes must always be sent. To leave a cable unused, send a
+//  Plugboard: up to 5 cables, each swaps two letters (A<->B and B<->A).
+//  All 10 plug bytes must always be sent. To leave a cable unused, send a
 //  letter code >= 26 (e.g. 31) for either end of it.
 // =============================================================================
 
@@ -57,7 +57,7 @@ module tt_um_ninzaninja1_ied_coursework (
     reg [4:0] plug_map [0:25];
     reg [4:0] pending_a;
 
-    reg [4:0] config_counter; // 0..22
+    reg [4:0] config_counter; // 0..12
     reg       config_loaded;
 
     // 000 = I ; 001 = II ; 010 = III ; 011 = IV ; 100 = V Rotor selection
@@ -90,7 +90,8 @@ module tt_um_ninzaninja1_ied_coursework (
 
     wire [2:0] slot3_next = {uio_in[0], slot3_sel[1:0]};
     wire [4:0] pos2_next  = {uio_in[2:0], pos2[1:0]};
-    wire       write_pair = (!config_loaded) && (config_counter >= 5'd3) && (!config_counter[0]) &&
+    wire       write_pair = (!config_loaded) && (config_counter >= 5'd4) &&
+                            (config_counter <= 5'd12) && (!config_counter[0]) &&
                             (pending_a < 5'd26) && (uio_in[4:0] < 5'd26);
 
     // ------------------------------------------------------------------
@@ -102,10 +103,10 @@ module tt_um_ninzaninja1_ied_coursework (
             config_loaded  <= 1'b0;
             pending_a      <= 5'd0;
         end else if (!config_loaded) begin
-            if ((config_counter >= 5'd3) && config_counter[0])
+            if ((config_counter >= 5'd3) && (config_counter <= 5'd11) && config_counter[0])
                 pending_a <= uio_in[4:0];
 
-            if (config_counter == 5'd22)
+            if (config_counter == 5'd12)
                 config_loaded <= 1'b1;
             else
                 config_counter <= config_counter + 5'd1;
@@ -282,12 +283,16 @@ module tt_um_ninzaninja1_ied_coursework (
     end
 
     // ------------------------------------------------------------------
-    // Rotor datapath (one stage per clock)
+    // Rotor datapath (one stage per clock; inactive LUT inputs gated to 0)
     // ------------------------------------------------------------------
     wire [4:0] shifted   = mod26_add(mid, curr_pos);
-    wire [4:0] fwd_out   = apply_rotor(curr_rotor_slot, shifted);
-    wire [4:0] inv_out   = apply_rotor_inv(curr_rotor_slot, shifted);
-    wire [4:0] refl_out  = apply_reflector(mid);
+    wire [4:0] fwd_in    = (curr_segment == 2'd0) ? shifted : 5'd0;
+    wire [4:0] inv_in    = (curr_segment == 2'd2) ? shifted : 5'd0;
+    wire [4:0] refl_in   = (curr_segment == 2'd1) ? mid     : 5'd0;
+
+    wire [4:0] fwd_out   = apply_rotor(curr_rotor_slot, fwd_in);
+    wire [4:0] inv_out   = apply_rotor_inv(curr_rotor_slot, inv_in);
+    wire [4:0] refl_out  = apply_reflector(refl_in);
 
     wire [4:0] rotor_raw = (curr_segment == 2'd2) ? inv_out : fwd_out;
     wire [4:0] unshifted = mod26_sub(rotor_raw, curr_pos);
