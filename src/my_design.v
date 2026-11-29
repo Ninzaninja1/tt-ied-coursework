@@ -44,11 +44,11 @@ module tt_um_ninzaninja1_ied_coursework (
     // ------------------------------------------------------------------
     // Config state
     // ------------------------------------------------------------------
-    
-    // All 10 cables in one register, 5 bits per letter so i = 0 is cable 1
-    // cable i letter A = plug_reg[10*i]
-    // cable i letter B = plug_reg[10*i + 5]      
-    reg [99:0] plug_reg;
+
+    // Plugboard lookup table: 26 entries of 5 bits (identity on reset)
+    reg [4:0] plug_map [0:25];
+    reg [4:0] pending_a;
+    integer   pb_i;
 
     reg [4:0] config_counter; // 0..22
     reg       config_loaded;
@@ -72,6 +72,15 @@ module tt_um_ninzaninja1_ied_coursework (
                 config_loaded <= 1'b1;
             else
                 config_counter <= config_counter + 5'd1;
+        end
+    end
+
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            pending_a <= 5'd0;
+            for (pb_i = 0; pb_i < 26; pb_i = pb_i + 1) begin
+                plug_map[pb_i] <= pb_i[4:0];
+            end
         end
     end
 
@@ -120,17 +129,14 @@ module tt_um_ninzaninja1_ied_coursework (
                 end
 
                 default: begin
-                    // bytes 3 to 22 are the 20 plug letters
-                    // odd bytes = letter A & even = letter B.
-                    if (!config_counter[0]) begin
-                        // letter A is at plug_reg[99:95].
-                        // If either end is >= 26, set B = A so invalid
-                        if (uio_in[4:0] >= 5'd26 || plug_reg[99:95] >= 5'd26)
-                            plug_reg <= {plug_reg[99:95], plug_reg[99:95], plug_reg[94:5]};
-                        else
-                            plug_reg <= {uio_in[4:0], plug_reg[99:95], plug_reg[94:5]};
+                    // Bytes 3..22: odd counter = letter A, even counter = letter B
+                    if (config_counter[0]) begin
+                        pending_a <= uio_in[4:0];
                     end else begin
-                        plug_reg <= {uio_in[4:0], plug_reg[99:5]};
+                        if (pending_a < 5'd26 && uio_in[4:0] < 5'd26) begin
+                            plug_map[pending_a]    <= uio_in[4:0];
+                            plug_map[uio_in[4:0]] <= pending_a;
+                        end
                     end
                 end
             endcase
@@ -194,29 +200,6 @@ module tt_um_ninzaninja1_ied_coursework (
                 mod26_sub = d[4:0] - 5'd26;
             else
                 mod26_sub = d[4:0];
-        end
-    endfunction
-
-    // ------------------------------------------------------------------
-    // Plugboard: x XOR OR_i( match_i ? (a_i XOR b_i) : 0 )
-    //   x == a  ->  x XOR a XOR b = b
-    //   x == b  ->  x XOR a XOR b = a
-    //   a == b  ->  delta = 0 (cable is a no-op; used for unused cables)
-    // ------------------------------------------------------------------
-    function [4:0] plugboard; 
-        input [4:0]  x; // input letter
-        input [99:0] plugs; // same layout as plug_reg
-        integer i;
-        reg [4:0] a, b, d;
-        begin
-            d = 5'd0;
-            for (i = 0; i < 10; i = i + 1) begin
-                a = plugs[10*i +: 5];
-                b = plugs[10*i + 5 +: 5];
-                if (x == a || x == b)
-                    d = d | (a ^ b);
-            end
-            plugboard = x ^ d;
         end
     endfunction
 
@@ -308,12 +291,12 @@ module tt_um_ninzaninja1_ied_coursework (
     end
 
     // ------------------------------------------------------------------
-    // Plugboard
+    // Plugboard: direct 26-entry lookup (replaces 10-cable comparator tree)
     // IDLE        in -> plugboard -> mid
     // ROT(final)  mid -> plugboard -> result
     // ------------------------------------------------------------------
     wire [4:0] plug_x = (state == IDLE) ? in : mid;
-    wire [4:0] plug_y = plugboard(plug_x, plug_reg);
+    wire [4:0] plug_y = (plug_x < 5'd26) ? plug_map[plug_x] : plug_x;
 
     // ------------------------------------------------------------------
     // Machine state

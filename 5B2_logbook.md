@@ -93,3 +93,5 @@ After synthesising the area is now currently on 95% and the detailed placement f
 Change the rotor_luts.vh case tables to have a don't care value as default rather than the input which saves space as the values can be decide to optimise for space.
 
 With these changes I am very close to getting the placement successful however I am still 0.4% away "Target density 0.9943 exceeds the maximum allowed 0.9900". After increasing the optimisation all the way up to 95 % it doesn't seem to change the error, hence the actually area needs to be optimised through RTL. And increasing the density this high leaves me with no room for CTS buffer placement.
+
+Instead of having a 100bit register, we can use a look up table instead, which is created from the config and any letters that arn't mapped to another letter just map to itself instead.
