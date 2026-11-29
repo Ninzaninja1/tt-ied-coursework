@@ -77,10 +77,17 @@ module tt_um_ninzaninja1_ied_coursework (
 
     always @(posedge clk) begin
         if (!rst_n) begin
-            pending_a <= 5'd0;
             for (pb_i = 0; pb_i < 26; pb_i = pb_i + 1) begin
                 plug_map[pb_i] <= pb_i[4:0];
             end
+        end
+    end
+
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            pending_a <= 5'd0;
+        end else if (!config_loaded && (config_counter >= 5'd3) && config_counter[0]) begin
+            pending_a <= uio_in[4:0];
         end
     end
 
@@ -130,9 +137,7 @@ module tt_um_ninzaninja1_ied_coursework (
 
                 default: begin
                     // Bytes 3..22: odd counter = letter A, even counter = letter B
-                    if (config_counter[0]) begin
-                        pending_a <= uio_in[4:0];
-                    end else begin
+                    if (~config_counter[0]) begin
                         if (pending_a < 5'd26 && uio_in[4:0] < 5'd26) begin
                             plug_map[pending_a]    <= uio_in[4:0];
                             plug_map[uio_in[4:0]] <= pending_a;
