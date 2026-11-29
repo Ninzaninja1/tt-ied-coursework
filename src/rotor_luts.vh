@@ -268,7 +268,7 @@
 			5'd23 : I_inv = 5'd16;
 			5'd24 : I_inv = 5'd14;
 			5'd25 : I_inv = 5'd9;
-			default: I_inv = 5'dx
+			default: I_inv = 5'dx;
 		endcase
 	end
 	endfunction
@@ -303,7 +303,7 @@
 			5'd23 : II_inv = 5'd8;
 			5'd24 : II_inv = 5'd21;
 			5'd25 : II_inv = 5'd18;
-			default: II_inv = 5'dx
+			default: II_inv = 5'dx;
 		endcase
 	end
 	endfunction
@@ -338,7 +338,7 @@
 			5'd23 : III_inv = 5'd10;
 			5'd24 : III_inv = 5'd14;
 			5'd25 : III_inv = 5'd12;
-			default: III_inv = 5'dx
+			default: III_inv = 5'dx;
 		endcase
 	end
 	endfunction
@@ -373,7 +373,7 @@
 			5'd23 : IV_inv = 5'd14;
 			5'd24 : IV_inv = 5'd8;
 			5'd25 : IV_inv = 5'd5;
-			default: IV_inv = 5'dx
+			default: IV_inv = 5'dx;
 		endcase
 	end
 	endfunction
@@ -408,7 +408,7 @@
 			5'd23 : V_inv = 5'd15;
 			5'd24 : V_inv = 5'd7;
 			5'd25 : V_inv = 5'd1;
-			default: V_inv = 5'dx
+			default: V_inv = 5'dx;
 		endcase
 	end
 	endfunction
@@ -440,7 +440,7 @@
                 3'b010: apply_rotor_inv = III_inv(letter_out);
                 3'b011: apply_rotor_inv = IV_inv(letter_out);
                 3'b100: apply_rotor_inv = V_inv(letter_out);
-                default: apply_rotor_inv = 5'dx
+                default: apply_rotor_inv = 5'dx;
             endcase
         end
     endfunction
