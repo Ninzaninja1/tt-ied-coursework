@@ -93,7 +93,7 @@ module tt_um_ninzaninja1_ied_coursework (
 
     reg [1:0] state; // either IDLE or ROT
 
-    localparam [1:0] IDLE = 2'd0, ROT  = 2'd1;
+    localparam [1:0] IDLE = 2'd0, ROT = 2'd1;
 
     // ------------------------------------------------------------------
     // LUTS
@@ -276,9 +276,12 @@ module tt_um_ninzaninja1_ied_coursework (
     wire [4:0] inv_out   = apply_rotor_inv(curr_rotor_slot, shifted);
     wire [4:0] refl_out  = apply_reflector(mid);
 
-    wire [4:0] rotor_raw = (curr_segment == 2'd2) ? inv_out : fwd_out;
-    wire [4:0] unshifted = mod26_sub(rotor_raw, curr_pos);
-    wire [4:0] stage_out = (curr_segment == 2'd1) ? refl_out : unshifted;
+    wire [4:0] rotor_out =
+        (curr_segment == 2'd2) ? inv_out : fwd_out;
+
+    wire [4:0] unshifted = mod26_sub(rotor_out, curr_pos);
+    wire [4:0] stage_out =
+        (curr_segment == 2'd1) ? refl_out : unshifted;
 
     // ------------------------------------------------------------------
     // Plugboard: direct 26-entry lookup (replaces 10-cable comparator tree)
