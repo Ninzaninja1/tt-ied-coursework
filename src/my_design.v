@@ -21,18 +21,18 @@ module tt_um_ninzaninja1_ied_coursework (
     input  wire [7:0] uio_in,
     input  wire clk, rst_n, ena,
     output wire [7:0] uo_out, uio_oe, uio_out
-);
+    );
 
     reg [4:0] in;
     reg stb1, stb2;
 
     always @(posedge clk) begin
-        in <= ui_in[4:0];
-
         if (!rst_n) begin
+            in   <= 5'd0;
             stb1 <= 1'b0;
             stb2 <= 1'b0;
         end else begin
+            in   <= ui_in[4:0];
             stb1 <= ui_in[7];
             stb2 <= stb1;
         end
@@ -46,7 +46,7 @@ module tt_um_ninzaninja1_ied_coursework (
     // ------------------------------------------------------------------
 
     // Plugboard lookup table: 26 entries of 5 bits (identity on reset)
-    reg [4:0] plug_map [0:25];
+    reg [4:0] plug_map;
     reg [4:0] pending_a;
     integer   pb_i;
 
@@ -75,15 +75,6 @@ module tt_um_ninzaninja1_ied_coursework (
         end
     end
 
-    always @(posedge clk) begin
-        if (!rst_n) begin
-            pending_a <= 5'd0;
-            for (pb_i = 0; pb_i < 26; pb_i = pb_i + 1) begin
-                plug_map[pb_i] <= pb_i[4:0];
-            end
-        end
-    end
-
     reg [1:0] state; // either IDLE or ROT
 
     localparam [1:0] IDLE = 2'd0, ROT  = 2'd1;
@@ -109,10 +100,21 @@ module tt_um_ninzaninja1_ied_coursework (
     // Config load (rotor selects, positions, plugboard) + rotor stepping.
     // ------------------------------------------------------------------
     always @(posedge clk) begin
-        if (rst_n && !config_loaded) begin
+        if (!rst_n) begin
+            pending_a <= 5'd0;
+            slot1_sel <= 3'd0;
+            slot2_sel <= 3'd0;
+            slot3_sel <= 3'd0;
+            pos1      <= 5'd0;
+            pos2      <= 5'd0;
+            pos3      <= 5'd0;
+            for (pb_i = 0; pb_i < 26; pb_i = pb_i + 1) begin
+                plug_map[pb_i] <= pb_i[4:0];
+            end
+        end else if (!config_loaded) begin
             case (config_counter)
                 5'd0: begin
-                    slot1_sel <= (uio_in[2:0] < 3'd5) ? uio_in[2:0] : 3'd0; 
+                    slot1_sel <= (uio_in[2:0] < 3'd5) ? uio_in[2:0] : 3'd0;
                     slot2_sel <= (uio_in[5:3] < 3'd5) ? uio_in[5:3] : 3'd0;
                     slot3_sel <= {1'b0, uio_in[7:6]};   // top bit comes in byte 1
                 end
@@ -141,7 +143,7 @@ module tt_um_ninzaninja1_ied_coursework (
                 end
             endcase
 
-        end else if (rst_n && go && letter_ok) begin
+        end else if (go && letter_ok) begin
             // Step first, then process the current character.
             pos1 <= pos1_inc;
             if (notch1 | notch2)
@@ -152,7 +154,7 @@ module tt_um_ninzaninja1_ied_coursework (
     end
 
     // ------------------------------------------------------------------
-    // Check the inputs for rotor select  
+    // Check the inputs for rotor select
     // ------------------------------------------------------------------
     always @(posedge clk) begin
         if (!rst_n) begin
@@ -216,57 +218,57 @@ module tt_um_ninzaninja1_ied_coursework (
     reg [4:0] curr_pos; // letter offset for each rotor
 
     always @(*) begin
-        curr_segment = 2'd0;
-        curr_rotor_slot  = slot1_sel;
-        curr_pos  = pos1;
+        curr_segment    = 2'd0;
+        curr_rotor_slot = slot1_sel;
+        curr_pos        = pos1;
 
         case (cnt) // select stage and params for that stage
             3'd0: begin
-                curr_segment = 2'd0;
-                curr_rotor_slot  = slot1_sel;
-                curr_pos  = pos1;
+                curr_segment    = 2'd0;
+                curr_rotor_slot = slot1_sel;
+                curr_pos        = pos1;
             end
 
             3'd1: begin
-                curr_segment = 2'd0;
-                curr_rotor_slot  = slot2_sel;
-                curr_pos  = pos2;
+                curr_segment    = 2'd0;
+                curr_rotor_slot = slot2_sel;
+                curr_pos        = pos2;
             end
 
             3'd2: begin
-                curr_segment = 2'd0;
-                curr_rotor_slot  = slot3_sel;
-                curr_pos  = pos3;
+                curr_segment    = 2'd0;
+                curr_rotor_slot = slot3_sel;
+                curr_pos        = pos3;
             end
 
             3'd3: begin
-                curr_segment = 2'd1;
-                curr_rotor_slot  = 3'b000;
-                curr_pos  = 5'd0;
+                curr_segment    = 2'd1;
+                curr_rotor_slot = 3'b000;
+                curr_pos        = 5'd0;
             end
 
             3'd4: begin
-                curr_segment = 2'd2;
-                curr_rotor_slot  = slot3_sel;
-                curr_pos  = pos3;
+                curr_segment    = 2'd2;
+                curr_rotor_slot = slot3_sel;
+                curr_pos        = pos3;
             end
 
             3'd5: begin
-                curr_segment = 2'd2;
-                curr_rotor_slot  = slot2_sel;
-                curr_pos  = pos2;
+                curr_segment    = 2'd2;
+                curr_rotor_slot = slot2_sel;
+                curr_pos        = pos2;
             end
 
             3'd6: begin
-                curr_segment = 2'd2;
-                curr_rotor_slot  = slot1_sel;
-                curr_pos  = pos1;
+                curr_segment    = 2'd2;
+                curr_rotor_slot = slot1_sel;
+                curr_pos        = pos1;
             end
 
             default: begin
-                curr_segment = 2'd0;
-                curr_rotor_slot  = slot1_sel;
-                curr_pos  = pos1;
+                curr_segment    = 2'd0;
+                curr_rotor_slot = slot1_sel;
+                curr_pos        = pos1;
             end
         endcase
     end
@@ -283,10 +285,10 @@ module tt_um_ninzaninja1_ied_coursework (
 
     always @(*) begin
         case (curr_segment) // 2'd1 = reflector, 2'd2 = inverse rotor, 2'd0 = forward rotor.
-            2'd0: stage_out = mod26_sub(fwd_out, curr_pos);
-            2'd1: stage_out = refl_out;
-            2'd2: stage_out = mod26_sub(inv_out, curr_pos);
-            default: stage_out = 5'dx;
+            2'd0:    stage_out = mod26_sub(fwd_out, curr_pos);
+            2'd1:    stage_out = refl_out;
+            2'd2:    stage_out = mod26_sub(inv_out, curr_pos);
+            default: stage_out = 5'd0;
         endcase
     end
 
@@ -339,16 +341,19 @@ module tt_um_ninzaninja1_ied_coursework (
     end
 
     always @(posedge clk) begin // keyboard letter through the plugboard
-        if (state == IDLE)
+        if (!rst_n) begin
+            mid <= 5'd0;
+        end else if (state == IDLE) begin
             mid <= plug_y;
-        else if (state == ROT)
+        end else if (state == ROT) begin
             mid <= stage_out;
+        end
     end
 
     // ------------------------------------------------------------------
     // Outputs
     // ------------------------------------------------------------------
-    assign uo_out  = {valid, 1'b0, config_error, result}; 
+    assign uo_out  = {valid, 1'b0, config_error, result};
     assign uio_oe  = 8'd0;
     assign uio_out = 8'd0;
 
