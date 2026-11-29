@@ -77,3 +77,10 @@ I created points that I wanted checked in the testbench and rewrote the entire t
 As I am not able to check every configuration and input as this is simply too long, I will divide checking into blocks. To check the LUTS are correct I can implement this check $$R^{-1}(R(x)) = x$$ and similarly with the plugboard values $$P(P(x))= x$$. 
 
 After implementing the plugboard, the utilisation went to around 61% which shows that implementing the plugboard is possible in this space. I have expanded on the design to include all of the plugboard design, which includes the 10 pairs of letters. This means that we need to have 20 bytes of config as we need 5 bits per letter and each input word can only store 8 bits.
+
+# 28/11/26
+After trying to synthesise the design using liberlane on github, the utilisation has increased to 144.1% which caused it to fail. 
+- There are 2 copies, plug_in and plug_out so has 20 comparisions and 20 range checks twice.
+- Massive register to store plugs (100 bits)
+So to fix this, I will have only one plugboard instance.
+Optmised plugboard logic through XOR comparison with the help of AI, so I don't use a N to 1 mux which uses a lot of area.
