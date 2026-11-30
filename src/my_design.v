@@ -1,17 +1,16 @@
 // =============================================================================
 //  Configuration stream (one byte per clock after reset is released):
-//    byte 0 = {slot3_sel[1:0], slot2_sel[2:0], slot1_sel[2:0]}
-//    byte 1 = {pos2[1:0], pos1[4:0], slot3_sel[2]}
-//    byte 2 = {pos3[4:0], pos2[4:2]}
-//    byte 3  = plug cable 1,  letter A   (uio_in[4:0], upper 3 bits ignored)
-//    byte 4  = plug cable 1,  letter B
-//    byte 5  = plug cable 2,  letter A
-//    byte 6  = plug cable 2,  letter B
-//      ...
-//    byte 21 = plug cable 10, letter A
-//    byte 22 = plug cable 10, letter B
-//
-//  slot1 = right (fast) rotor
+// byte 0 = {slot3_sel[1:0], slot2_sel[2:0], slot1_sel[2:0]}
+// byte 1 = {pos2[1:0], pos1[4:0], slot3_sel[2]}
+// byte 2 = {pos3[4:0], pos2[4:2]}
+// byte 3  = plug cable 1,  letter A   (uio_in[4:0], upper 3 bits ignored)
+// byte 4  = plug cable 1,  letter B
+// byte 5  = plug cable 2,  letter A
+// byte 6  = plug cable 2,  letter B
+//   ...
+// byte 21 = plug cable 10, letter A
+// byte 22 = plug cable 10, letter B
+// slot1 = right (fast) rotor
 //
 //  Plugboard: up to 10 cables, each swaps two letters (A<->B and B<->A). All 20 plug bytes must always be sent. To leave a cable unused, send a letter code >= 26 (e.g. 31) for either end of it.
 // =============================================================================
@@ -26,7 +25,7 @@ module tt_um_ninzaninja1_ied_coursework (
     reg [4:0] in;
     reg stb1, stb2;
 
-    always @(posedge clk) begin
+    always @(posedge clk) begin // rising edge detector
         if (!rst_n) begin
             in   <= 5'd0;
             stb1 <= 1'b0;
@@ -46,12 +45,12 @@ module tt_um_ninzaninja1_ied_coursework (
     // ------------------------------------------------------------------
 
     // Plugboard lookup table: 26 entries of 5 bits (identity on reset)
-    reg [4:0] plug_map;
+    reg [4:0] plug_map [0:25];
     reg [4:0] pending_a;
-    integer   pb_i;
+    integer  pb_i;
 
-    reg [4:0] config_counter; // 0..22
-    reg       config_loaded;
+    reg [4:0] config_counter; // 0->22
+    reg config_loaded;
 
     // 000 = I ; 001 = II ; 010 = III ; 011 = IV ; 100 = V Rotor selection
     // VI, VII and VIII are invalid and are mapped to rotor I at load time.
@@ -82,7 +81,7 @@ module tt_um_ninzaninja1_ied_coursework (
     // ------------------------------------------------------------------
     // LUTS
     // ------------------------------------------------------------------
-    `include "rotor_luts.vh"
+    `include "src/rotor_luts.vh"
 
     // ------------------------------------------------------------------
     // Rotor stepping
@@ -131,7 +130,7 @@ module tt_um_ninzaninja1_ied_coursework (
                 end
 
                 default: begin
-                    // Bytes 3..22: odd counter = letter A, even counter = letter B
+                    // Bytes 3->22: odd counter = letter A, even counter = letter B
                     if (config_counter[0]) begin
                         pending_a <= uio_in[4:0];
                     end else begin
