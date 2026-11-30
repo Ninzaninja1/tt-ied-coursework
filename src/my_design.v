@@ -17,7 +17,9 @@
 //
 //  slot1 = right (fast) rotor
 //
-//  Plugboard: 4 cables; each swaps two letters (A<->B and B<->A), Cables must not share a letter; any conflicting cable is ignored.
+//  Plugboard: up to 4 cables via 26-entry lookup table (identity on reset;
+//  unmapped letters map to themselves). Each valid cable swaps two distinct
+//  letters (0..25); cables sharing a letter or using codes >= 26 are ignored.
 // =============================================================================
 
 module tt_um_ninzaninja1_ied_coursework (
@@ -46,13 +48,12 @@ module tt_um_ninzaninja1_ied_coursework (
     wire letter_ok = (in < 5'd26);
 
     // ------------------------------------------------------------------
-    // Load config - 11 bytes (3 rotor bytes + 8 plugboard letters)
+    // Load config - 11 bytes (3 rotor bytes + 8 plugboard letters / 4 pairs)
     // ------------------------------------------------------------------
     reg [23:0] config_reg;
-    reg [4:0]  plug1_a, plug1_b; // plugboard cable 1 connects these two letters
-    reg [4:0]  plug2_a, plug2_b; // plugboard cable 2 connects these two letters
-    reg [4:0]  plug3_a, plug3_b; // plugboard cable 3 connects these two letters
-    reg [4:0]  plug4_a, plug4_b; // plugboard cable 4 connects these two letters
+    reg [4:0]  plug_map [0:25]; // 26-entry plugboard lookup table (identity when unmapped)
+    reg [4:0]  pending_a;
+    integer    pb_i;
 
     reg [3:0]  config_counter;
     reg config_loaded, config_done, config_error;
@@ -79,15 +80,11 @@ module tt_um_ninzaninja1_ied_coursework (
     always @(posedge clk) begin
         if (!rst_n) begin
             config_reg   <= 24'd0;
-            plug1_a      <= 5'd31;
-            plug1_b      <= 5'd31;
-            plug2_a      <= 5'd31;
-            plug2_b      <= 5'd31;
-            plug3_a      <= 5'd31;
-            plug3_b      <= 5'd31;
-            plug4_a      <= 5'd31;
-            plug4_b      <= 5'd31;
+            pending_a    <= 5'd31;
             config_error <= 1'b0;
+            for (pb_i = 0; pb_i < 26; pb_i = pb_i + 1) begin
+                plug_map[pb_i] <= pb_i[4:0];
+            end
         end else if (!config_loaded) begin
             case (config_counter)
                 4'd0: begin
@@ -101,14 +98,19 @@ module tt_um_ninzaninja1_ied_coursework (
                         config_error <= 1'b1;
                 end
                 4'd2: config_reg[23:16] <= uio_in;
-                4'd3:  plug1_a <= uio_in[4:0];
-                4'd4:  plug1_b <= uio_in[4:0];
-                4'd5:  plug2_a <= uio_in[4:0];
-                4'd6:  plug2_b <= uio_in[4:0];
-                4'd7:  plug3_a <= uio_in[4:0];
-                4'd8:  plug3_b <= uio_in[4:0];
-                4'd9:  plug4_a <= uio_in[4:0];
-                4'd10: plug4_b <= uio_in[4:0];
+                // Bytes 3->10 (4 pairs): odd counter = letter A, even counter = letter B
+                4'd3, 4'd5, 4'd7, 4'd9: begin
+                    pending_a <= uio_in[4:0];
+                end
+                4'd4, 4'd6, 4'd8, 4'd10: begin
+                    if ((pending_a < 5'd26) && (uio_in[4:0] < 5'd26) &&
+                        (pending_a != uio_in[4:0]) &&
+                        (plug_map[pending_a] == pending_a) &&
+                        (plug_map[uio_in[4:0]] == uio_in[4:0])) begin
+                        plug_map[pending_a]    <= uio_in[4:0];
+                        plug_map[uio_in[4:0]] <= pending_a;
+                    end
+                end
                 default: ;
             endcase
         end
@@ -148,75 +150,6 @@ module tt_um_ninzaninja1_ied_coursework (
                 mod26_sub = d[4:0] - 5'd26;
             else
                 mod26_sub = d[4:0];
-        end
-    endfunction
-
-    // ------------------------------------------------------------------
-    // Plugboard (not: share a letter or self-assingment)
-    // ------------------------------------------------------------------
-    function valid_cable; // if within 0->25
-        input [4:0] a;
-        input [4:0] b;
-        begin
-            valid_cable = (a < 5'd26) && (b < 5'd26) && (a != b);
-        end
-    endfunction
-
-    function shares_any; // if same letter used in different plug
-        input [4:0] a;
-        input [4:0] b;
-        input [4:0] x;
-        input [4:0] y;
-        begin
-            shares_any = valid_cable(a, b) && valid_cable(x, y) && ((a == x) || (a == y) || (b == x) || (b == y));
-        end
-    endfunction
-
-    function [4:0] swap_pair;
-        input [4:0] x; // letter going through the plugboard
-        input [4:0] a; // one end of the cable
-        input [4:0] b; // other end of the cable
-        begin
-            if (!valid_cable(a, b)) // unused or self-loop cable
-                swap_pair = x;
-            else if (x == a)
-                swap_pair = b;
-            else if (x == b)
-                swap_pair = a;
-            else
-                swap_pair = x;
-        end
-    endfunction
-
-    function [4:0] plugboard;
-        input [4:0] x;
-        input [4:0] p1a, p1b; // cable 1
-        input [4:0] p2a, p2b; // cable 2
-        input [4:0] p3a, p3b; // cable 3
-        input [4:0] p4a, p4b; // cable 4
-        reg p2_conflict, p3_conflict, p4_conflict;
-        reg   [4:0] y;
-        begin
-            p2_conflict = shares_any(p2a, p2b, p1a, p1b);
-
-            p3_conflict = shares_any(p3a, p3b, p1a, p1b) ||
-                          (!p2_conflict && shares_any(p3a, p3b, p2a, p2b));
-
-            p4_conflict = shares_any(p4a, p4b, p1a, p1b) ||
-                          (!p2_conflict && shares_any(p4a, p4b, p2a, p2b)) ||
-                          (!p3_conflict && shares_any(p4a, p4b, p3a, p3b));
-
-            y = swap_pair(x, p1a, p1b);
-            if (y != x)
-                plugboard = y;
-            else if (!p2_conflict && (swap_pair(x, p2a, p2b) != x))
-                plugboard = swap_pair(x, p2a, p2b);
-            else if (!p3_conflict && (swap_pair(x, p3a, p3b) != x))
-                plugboard = swap_pair(x, p3a, p3b);
-            else if (!p4_conflict && (swap_pair(x, p4a, p4b) != x))
-                plugboard = swap_pair(x, p4a, p4b);
-            else
-                plugboard = x;
         end
     endfunction
 
@@ -316,9 +249,9 @@ module tt_um_ninzaninja1_ied_coursework (
         endcase
     end
 
-    // plugboard is at both ends of the machine
-    wire [4:0] plug_in  = plugboard(in, plug1_a, plug1_b, plug2_a, plug2_b, plug3_a, plug3_b, plug4_a, plug4_b);
-    wire [4:0] plug_out = plugboard(stage_out, plug1_a, plug1_b, plug2_a, plug2_b, plug3_a, plug3_b, plug4_a, plug4_b);
+    // Plugboard lookup table (unmapped letters map to themselves)
+    wire [4:0] plug_in  = (in < 5'd26) ? plug_map[in]: in;
+    wire [4:0] plug_out = (stage_out < 5'd26) ? plug_map[stage_out] : stage_out;
 
     // ------------------------------------------------------------------
     // Rotor stepping
