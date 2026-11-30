@@ -1,18 +1,19 @@
 // =============================================================================
 //  Configuration stream (one byte per clock after reset is released):
-// byte 0 = {slot3_sel[1:0], slot2_sel[2:0], slot1_sel[2:0]}
-// byte 1 = {pos2[1:0], pos1[4:0], slot3_sel[2]}
-// byte 2 = {pos3[4:0], pos2[4:2]}
-// byte 3  = plug cable 1,  letter A   (uio_in[4:0], upper 3 bits ignored)
-// byte 4  = plug cable 1,  letter B
-// byte 5  = plug cable 2,  letter A
-// byte 6  = plug cable 2,  letter B
-//   ...
-// byte 21 = plug cable 10, letter A
-// byte 22 = plug cable 10, letter B
-// slot1 = right (fast) rotor
+//    byte 0 = {slot3_sel[1:0], slot2_sel[2:0], slot1_sel[2:0]}
+//    byte 1 = {pos2[1:0], pos1[4:0], slot3_sel[2]}
+//    byte 2 = {pos3[4:0], pos2[4:2]}
+//    byte 3  = plug cable 1, letter A   (uio_in[4:0], upper 3 bits ignored)
+//    byte 4  = plug cable 1, letter B
+//    byte 5  = plug cable 2, letter A
+//    byte 6  = plug cable 2, letter B
+//      ...
+//    byte 13 = plug cable 6, letter A
+//    byte 14 = plug cable 6, letter B
 //
-//  Plugboard: up to 10 cables, each swaps two letters (A<->B and B<->A). All 20 plug bytes must always be sent. To leave a cable unused, send a letter code >= 26 (e.g. 31) for either end of it.
+//  slot1 = right (fast) rotor
+//
+//  Plugboard: up to 6 cables, each swaps two letters (A<->B and B<->A). All 12 plug bytes must always be sent. To leave a cable unused, send a letter code >= 26 (e.g. 31) for either end of it.
 // =============================================================================
 
 module tt_um_ninzaninja1_ied_coursework (
@@ -49,7 +50,7 @@ module tt_um_ninzaninja1_ied_coursework (
     reg [4:0] pending_a;
     integer  pb_i;
 
-    reg [4:0] config_counter; // 0->22
+    reg [4:0] config_counter; // 0->14
     reg config_loaded;
 
     // 000 = I ; 001 = II ; 010 = III ; 011 = IV ; 100 = V Rotor selection
@@ -66,8 +67,8 @@ module tt_um_ninzaninja1_ied_coursework (
             config_counter <= 5'd0;
             config_loaded  <= 1'b0;
         end else if (!config_loaded) begin
-            // last byte (counter 22) indicates config is loaded
-            if (config_counter == 5'd22)
+            // last byte (counter 14) indicates config is loaded
+            if (config_counter == 5'd14)
                 config_loaded <= 1'b1;
             else
                 config_counter <= config_counter + 5'd1;
@@ -130,13 +131,15 @@ module tt_um_ninzaninja1_ied_coursework (
                 end
 
                 default: begin
-                    // Bytes 3->22: odd counter = letter A, even counter = letter B
-                    if (config_counter[0]) begin
-                        pending_a <= uio_in[4:0];
-                    end else begin
-                        if (pending_a < 5'd26 && uio_in[4:0] < 5'd26) begin
-                            plug_map[pending_a]    <= uio_in[4:0];
-                            plug_map[uio_in[4:0]] <= pending_a;
+                    // Bytes 3->14: odd counter = letter A, even counter = letter B
+                    if (config_counter <= 5'd14) begin
+                        if (config_counter[0]) begin
+                            pending_a <= uio_in[4:0];
+                        end else begin
+                            if (pending_a < 5'd26 && uio_in[4:0] < 5'd26) begin
+                                plug_map[pending_a]    <= uio_in[4:0];
+                                plug_map[uio_in[4:0]] <= pending_a;
+                            end
                         end
                     end
                 end
@@ -292,7 +295,7 @@ module tt_um_ninzaninja1_ied_coursework (
     end
 
     // ------------------------------------------------------------------
-    // Plugboard: direct 26-entry lookup (replaces 10-cable comparator tree)
+    // Plugboard: direct 26-entry lookup (replaces 6-cable comparator tree)
     // IDLE        in -> plugboard -> mid
     // ROT(final)  mid -> plugboard -> result
     // ------------------------------------------------------------------

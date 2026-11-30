@@ -102,5 +102,7 @@ Fixed yosys error because pending_a wire was being driven by multiple signals. A
 
 Completed slight optmisation on the mudolo arithmetic, made it more flexible for the synthesiser to optmise area. And change forward and inverse lookups to share the same selection structure instead of making both and muxing them.
 
-Even after the optmisiation the space is still over 100%, 2 plugs need to be removed for it to fit the space.
+Even after the optmisiation the space is still over 108%, removing 2 plugs did not solve the issue.
+
+Edit the code to implement multiple flops instead of one massive one, still using 10 plug pairs stays around 110%
 
