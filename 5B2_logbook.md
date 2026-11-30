@@ -106,5 +106,6 @@ Even after the optmisiation the space is still over 108%, removing 2 plugs did n
 
 Edit the code to implement multiple flops instead of one massive one, still using 10 plug pairs stays around 110%
 
-Implement the design from earlier iteration using only 2 plugboard slots, to see if there were any other changes that increased the area.
+# 30/11/26
+Implement the design from earlier iteration using only 2 plugboard slots, to see if there were any other changes that increased the area. Area increased because of large plugboard size, reducing it through the old method with multiple registers works and is easier to read than a large register, and long loop to check plug pairs.
 
