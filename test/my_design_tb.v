@@ -1,458 +1,569 @@
-`timescale 1ns/1ps
+`timescale 1ns / 1ps
 
-module tb;
+module tb_tt_um_ninzaninja1_ied_coursework;
 
-    // Top-level signals
-    logic       clk;
-    logic       rst_n;
-    logic       ena;
-    logic [7:0] ui_in;
-    logic [7:0] uio_in;
-    wire  [7:0] uo_out;
-    wire  [7:0] uio_oe;
-    wire  [7:0] uio_out;
+    // -------------------------------------------------------------------------
+    // DUT signals
+    // -------------------------------------------------------------------------
+    reg  [7:0] ui_in;
+    reg  [7:0] uio_in;
+    reg        clk;
+    reg        rst_n;
+    reg        ena;
+    wire [7:0] uo_out;
+    wire [7:0] uio_oe;
+    wire [7:0] uio_out;
 
-    // Convenience aliases for outputs
-    wire       out_valid        = uo_out[7];
-    wire       out_config_error = uo_out[5];
-    wire [4:0] out_result       = uo_out[4:0];
-
-    // Shared plugboard config & lookup tables (avoids unpacked task ports in iverilog)
-    logic [4:0] cfg_plug_a [0:9];
-    logic [4:0] cfg_plug_b [0:9];
-    logic [4:0] active_plug_map [0:25];
+    // Unpack DUT outputs
+    wire       out_valid    = uo_out[7];
+    wire       out_zero     = uo_out[6];
+    wire       config_error = uo_out[5];
+    wire [4:0] out_result   = uo_out[4:0];
 
     // Instantiate DUT
     tt_um_ninzaninja1_ied_coursework dut (
-        .ui_in   (ui_in),
-        .uio_in  (uio_in),
-        .clk     (clk),
-        .rst_n   (rst_n),
-        .ena     (ena),
-        .uo_out  (uo_out),
-        .uio_oe  (uio_oe),
-        .uio_out (uio_out)
+        .ui_in  (ui_in),
+        .uio_in (uio_in),
+        .clk    (clk),
+        .rst_n  (rst_n),
+        .ena    (ena),
+        .uo_out (uo_out),
+        .uio_oe (uio_oe),
+        .uio_out(uio_out)
     );
 
     // 100 MHz clock (10 ns period)
-    initial begin
-        clk = 1'b0;
-        forever #5 clk = ~clk;
-    end
+    initial clk = 1'b0;
+    always #5 clk = ~clk;
 
-    // Test tracking
-    int pass_count = 0;
-    int fail_count = 0;
+    // -------------------------------------------------------------------------
+    // Bookkeeping
+    // -------------------------------------------------------------------------
+    integer pass_count = 0;
+    integer fail_count = 0;
 
-    task automatic check_cond(input bit cond, input string msg);
-        if (cond) begin
-            pass_count++;
-            $display("[PASS] %0t ns: %s", $time, msg);
-        end else begin
-            fail_count++;
-            $display("[FAIL] %0t ns: %s", $time, msg);
-        end
-    endtask
-
-    // =========================================================================
-    // Golden Enigma model helpers
-    // =========================================================================
-    function automatic logic [4:0] gold_mod26_add(input logic [4:0] a, input logic [4:0] b);
-        int sum_val;
-        sum_val = int'(a) + int'(b);
-        if (sum_val >= 26)
-            sum_val = sum_val - 26;
-        return logic'(sum_val[4:0]);
-    endfunction
-
-    function automatic logic [4:0] gold_mod26_sub(input logic [4:0] a, input logic [4:0] b);
-        int diff_val;
-        diff_val = int'(a) + 26 - int'(b);
-        if (diff_val >= 26)
-            diff_val = diff_val - 26;
-        return logic'(diff_val[4:0]);
-    endfunction
-
-    function automatic logic [4:0] gold_fwd_rotor(input logic [2:0] sel, input logic [4:0] x);
-        case (sel)
-            3'd0:    gold_fwd_rotor = dut.I(x);
-            3'd1:    gold_fwd_rotor = dut.II(x);
-            3'd2:    gold_fwd_rotor = dut.III(x);
-            3'd3:    gold_fwd_rotor = dut.IV(x);
-            3'd4:    gold_fwd_rotor = dut.V(x);
-            default: gold_fwd_rotor = 5'd0;
-        endcase
-    endfunction
-
-    function automatic logic [4:0] gold_inv_rotor(input logic [2:0] sel, input logic [4:0] x);
-        case (sel)
-            3'd0:    gold_inv_rotor = dut.I_inv(x);
-            3'd1:    gold_inv_rotor = dut.II_inv(x);
-            3'd2:    gold_inv_rotor = dut.III_inv(x);
-            3'd3:    gold_inv_rotor = dut.IV_inv(x);
-            3'd4:    gold_inv_rotor = dut.V_inv(x);
-            default: gold_inv_rotor = 5'd0;
-        endcase
-    endfunction
-
-    function automatic logic [4:0] gold_notch(input logic [2:0] sel);
-        case (sel)
-            3'd0:    gold_notch = 5'd16; // Q
-            3'd1:    gold_notch = 5'd4;  // E
-            3'd2:    gold_notch = 5'd21; // V
-            3'd3:    gold_notch = 5'd9;  // J
-            3'd4:    gold_notch = 5'd25; // Z
-            default: gold_notch = 5'd0;
-        endcase
-    endfunction
-
-    // Encrypt one letter using active_plug_map and return updated rotor positions
-    task automatic golden_encrypt(
-        input  logic [2:0] s1, s2, s3,
-        inout  logic [4:0] p1, p2, p3,
-        input  logic [4:0] letter_in,
-        output logic [4:0] letter_out
-    );
-        logic       n1, n2;
-        logic [4:0] cur;
-        logic [4:0] sh;
-
-        // Invalid letter passes straight through without stepping
-        if (letter_in >= 5'd26) begin
-            letter_out = letter_in;
-            return;
-        end
-
-        n1 = (p1 == gold_notch(s1));
-        n2 = (p2 == gold_notch(s2));
-
-        // Step first
-        p1 = gold_mod26_add(p1, 5'd1);
-        if (n1 || n2)
-            p2 = gold_mod26_add(p2, 5'd1);
-        if (n2)
-            p3 = gold_mod26_add(p3, 5'd1);
-
-        // Plugboard in
-        cur = active_plug_map[letter_in];
-
-        // Forward: slot1 -> slot2 -> slot3
-        sh  = gold_mod26_add(cur, p1);
-        cur = gold_mod26_sub(gold_fwd_rotor(s1, sh), p1);
-
-        sh  = gold_mod26_add(cur, p2);
-        cur = gold_mod26_sub(gold_fwd_rotor(s2, sh), p2);
-
-        sh  = gold_mod26_add(cur, p3);
-        cur = gold_mod26_sub(gold_fwd_rotor(s3, sh), p3);
-
-        // Reflector
-        cur = dut.apply_reflector(cur);
-
-        // Inverse: slot3 -> slot2 -> slot1
-        sh  = gold_mod26_add(cur, p3);
-        cur = gold_mod26_sub(gold_inv_rotor(s3, sh), p3);
-
-        sh  = gold_mod26_add(cur, p2);
-        cur = gold_mod26_sub(gold_inv_rotor(s2, sh), p2);
-
-        sh  = gold_mod26_add(cur, p1);
-        cur = gold_mod26_sub(gold_inv_rotor(s1, sh), p1);
-
-        // Plugboard out
-        letter_out = active_plug_map[cur];
-    endtask
-
-    // =========================================================================
-    // Helper tasks for reset, plugboard setup, config loading, and sending
-    // =========================================================================
-    task automatic apply_reset(input int cycles = 3);
-        rst_n  = 1'b0;
-        ena    = 1'b0;
-        ui_in  = 8'h00;
-        uio_in = 8'h00;
-        repeat (cycles) @(posedge clk);
-        rst_n  = 1'b1;
-        ena    = 1'b1;
-        @(posedge clk);
-    endtask
-
-    task automatic set_no_plugs;
-        int i;
-        for (i = 0; i < 10; i++) begin
-            cfg_plug_a[i] = 5'd31;
-            cfg_plug_b[i] = 5'd31;
-        end
-    endtask
-
-    task automatic rebuild_active_plug_map;
-        int i;
-        logic [4:0] a, b;
-
-        for (i = 0; i < 26; i++) begin
-            active_plug_map[i] = logic'(i[4:0]);
-        end
-
-        for (i = 0; i < 10; i++) begin
-            a = cfg_plug_a[i];
-            b = cfg_plug_b[i];
-            if (a < 5'd26 && b < 5'd26) begin
-                active_plug_map[a] = b;
-                active_plug_map[b] = a;
-            end
-        end
-    endtask
-
-    // Sends all 23 configuration bytes (bytes 0..22) from s1/s2/s3, p1/p2/p3, cfg_plug_a/b
-    task automatic load_config(
-        input logic [2:0] s1,
-        input logic [2:0] s2,
-        input logic [2:0] s3,
-        input logic [4:0] p1,
-        input logic [4:0] p2,
-        input logic [4:0] p3
-    );
-        logic [7:0] cfg_bytes [0:22];
-        int i;
-
-        rebuild_active_plug_map();
-
-        // Byte 0: {slot3[1:0], slot2[2:0], slot1[2:0]}
-        cfg_bytes[0] = {s3[1:0], s2, s1};
-
-        // Byte 1: {pos2[1:0], pos1[4:0], slot3[2]}
-        cfg_bytes[1] = {p2[1:0], p1, s3[2]};
-
-        // Byte 2: {pos3[4:0], pos2[4:2]}
-        cfg_bytes[2] = {p3, p2[4:2]};
-
-        // Bytes 3..22: 10 plugboard pairs
-        for (i = 0; i < 10; i++) begin
-            cfg_bytes[3 + 2*i]     = {3'b000, cfg_plug_a[i]};
-            cfg_bytes[3 + 2*i + 1] = {3'b000, cfg_plug_b[i]};
-        end
-
-        for (i = 0; i < 23; i++) begin
-            uio_in = cfg_bytes[i];
-            @(posedge clk);
-        end
-
-        uio_in = 8'h00;
-        @(posedge clk);
-    endtask
-
-    // Pulses strobe (ui_in[7]) with letter_in and waits for valid output
-    task automatic send_letter(
-        input  logic [4:0] letter_in,
-        output logic [4:0] letter_out,
-        input  bit         print_stages = 1'b0
-    );
-        int timeout;
-
-        // Ensure strobe starts low
-        ui_in = {1'b0, 2'b00, letter_in};
-        @(posedge clk);
-
-        // Rising edge of ui_in[7]
-        ui_in = {1'b1, 2'b00, letter_in};
-        @(posedge clk);
-
-        // Return strobe low
-        ui_in = {1'b0, 2'b00, letter_in};
-
-        timeout = 0;
-        while (!out_valid && timeout < 30) begin
-            if (print_stages) begin
-                $display("    [clk %0t] state=%0d cnt=%0d seg=%0d slot=%0d pos=%0d mid=%0d stage_out=%0d",
-                         $time, dut.state, dut.cnt, dut.curr_segment,
-                         dut.curr_rotor_slot, dut.curr_pos, dut.mid, dut.stage_out);
-            end
-            @(posedge clk);
-            timeout++;
-        end
-
-        letter_out = out_result;
-        if (timeout >= 30) begin
-            $display("[ERROR] %0t ns: Timed out waiting for out_valid", $time);
-            fail_count++;
-        end
-    endtask
-
-    // =========================================================================
-    // Main test sequence
-    // =========================================================================
-    initial begin
-        logic [4:0] p1, p2, p3;
-        logic [4:0] exp_p1, exp_p2, exp_p3;
-        logic [4:0] exp_out, got_out, roundtrip_out;
-        logic [2:0] s1, s2, s3;
-        int i, k;
-
-        set_no_plugs();
-        rebuild_active_plug_map();
-
-        // ---------------------------------------------------------------------
-        // Test 1: Reset & power-up defaults (no remnants)
-        // ---------------------------------------------------------------------
-        $display("\n--- Test 1: Reset & Power-Up Defaults ---");
-        apply_reset(3);
-        check_cond(dut.config_loaded == 1'b0, "config_loaded is 0 after reset");
-        check_cond(out_config_error == 1'b0, "config_error is 0 after reset");
-        check_cond(out_valid == 1'b0, "valid is 0 after reset");
-        check_cond(dut.pos1 == 5'd0 && dut.pos2 == 5'd0 && dut.pos3 == 5'd0,
-                   "Rotor positions are 0 after reset");
-
-        // ---------------------------------------------------------------------
-        // Test 2: "AAAAA" with no plugboard across rotor combinations (0,0,0)
-        // ---------------------------------------------------------------------
-        $display("\n--- Test 2: 'AAAAA' with No Plugboard Across Rotor Combos ---");
-        set_no_plugs();
-        for (s1 = 3'd0; s1 < 3'd5; s1++) begin
-            for (s2 = 3'd0; s2 < 3'd5; s2++) begin
-                for (s3 = 3'd0; s3 < 3'd5; s3++) begin
-                    apply_reset(2);
-                    load_config(s1, s2, s3, 5'd0, 5'd0, 5'd0);
-
-                    exp_p1 = 5'd0;
-                    exp_p2 = 5'd0;
-                    exp_p3 = 5'd0;
-
-                    for (k = 0; k < 5; k++) begin
-                        golden_encrypt(s1, s2, s3, exp_p1, exp_p2, exp_p3, 5'd0, exp_out);
-                        send_letter(5'd0, got_out, 1'b0);
-                        if (got_out !== exp_out) begin
-                            $display("[FAIL] Rotors (%0d,%0d,%0d) step %0d: got %0d, exp %0d",
-                                     s1, s2, s3, k, got_out, exp_out);
-                            fail_count++;
-                        end else begin
-                            pass_count++;
-                        end
-                    end
-                end
-            end
-        end
-        $display("Finished 125 rotor combinations (5^3) for 'AAAAA'.");
-
-        // ---------------------------------------------------------------------
-        // Test 3: Intermediate stage trace & reciprocity check
-        // ---------------------------------------------------------------------
-        $display("\n--- Test 3: Intermediate Stage Trace & Reciprocity ---");
-        set_no_plugs();
-        apply_reset(2);
-        load_config(3'd0, 3'd1, 3'd2, 5'd3, 5'd7, 5'd12);
-        p1 = 5'd3; p2 = 5'd7; p3 = 5'd12;
-        golden_encrypt(3'd0, 3'd1, 3'd2, p1, p2, p3, 5'd4, exp_out); // 'E'
-        send_letter(5'd4, got_out, 1'b1);
-        check_cond(got_out == exp_out, "Stage-traced encryption matches golden model");
-
-        // Reciprocity: reload same starting state, encrypt exp_out -> should get 'E' (5'd4)
-        apply_reset(2);
-        load_config(3'd0, 3'd1, 3'd2, 5'd3, 5'd7, 5'd12);
-        send_letter(exp_out, roundtrip_out, 1'b0);
-        check_cond(roundtrip_out == 5'd4, "Reciprocity check returns original letter 'E'");
-
-        // ---------------------------------------------------------------------
-        // Test 4: Plugboard - 10 cables, unused cables, and 26-letter sweep
-        // ---------------------------------------------------------------------
-        $display("\n--- Test 4: Plugboard (10 Cables + Unused + 26-Letter Sweep) ---");
-        // 10 disjoint pairs = 20 letters swapped; 6 letters left unmapped (identity)
-        cfg_plug_a[0] = 5'd0;  cfg_plug_b[0] = 5'd1;  // A<->B
-        cfg_plug_a[1] = 5'd2;  cfg_plug_b[1] = 5'd3;  // C<->D
-        cfg_plug_a[2] = 5'd4;  cfg_plug_b[2] = 5'd5;  // E<->F
-        cfg_plug_a[3] = 5'd6;  cfg_plug_b[3] = 5'd7;  // G<->H
-        cfg_plug_a[4] = 5'd8;  cfg_plug_b[4] = 5'd9;  // I<->J
-        cfg_plug_a[5] = 5'd10; cfg_plug_b[5] = 5'd11; // K<->L
-        cfg_plug_a[6] = 5'd12; cfg_plug_b[6] = 5'd13; // M<->N
-        cfg_plug_a[7] = 5'd14; cfg_plug_b[7] = 5'd15; // O<->P
-        cfg_plug_a[8] = 5'd16; cfg_plug_b[8] = 5'd17; // Q<->R
-        cfg_plug_a[9] = 5'd18; cfg_plug_b[9] = 5'd19; // S<->T
-
-        apply_reset(2);
-        load_config(3'd0, 3'd1, 3'd2, 5'd0, 5'd0, 5'd0);
-
-        check_cond(dut.plug_map[0] == 5'd1 && dut.plug_map[1] == 5'd0,
-                   "Plugboard pair A<->B programmed");
-        check_cond(dut.plug_map[20] == 5'd20 && dut.plug_map[25] == 5'd25,
-                   "Unmapped letters U..Z remain identity");
-
-        // Test all 26 letters one by one from fresh state
-        for (i = 0; i < 26; i++) begin
-            apply_reset(2);
-            load_config(3'd0, 3'd1, 3'd2, 5'd0, 5'd0, 5'd0);
-            exp_p1 = 5'd0; exp_p2 = 5'd0; exp_p3 = 5'd0;
-            golden_encrypt(3'd0, 3'd1, 3'd2, exp_p1, exp_p2, exp_p3, logic'(i[4:0]), exp_out);
-            send_letter(logic'(i[4:0]), got_out, 1'b0);
-            if (got_out !== exp_out) begin
-                $display("[FAIL] Plugboard letter %0d: got %0d, exp %0d", i, got_out, exp_out);
-                fail_count++;
+    task check_eq;
+        input [511:0] label;
+        input [31:0]  actual;
+        input [31:0]  expected;
+        begin
+            if (actual === expected) begin
+                pass_count = pass_count + 1;
             end else begin
-                pass_count++;
+                $display("[FAIL] %0s | expected = %0d (0x%0h), got = %0d (0x%0h) @ %0t",
+                         label, expected, expected, actual, actual, $time);
+                fail_count = fail_count + 1;
             end
         end
+    endtask
 
-        // ---------------------------------------------------------------------
-        // Test 5: Modulo-26 rollover (25 -> 0) and Double Stepping
-        // ---------------------------------------------------------------------
-        $display("\n--- Test 5: Modulo-26 Rollover & Double Stepping ---");
-        set_no_plugs();
-        apply_reset(2);
-        // Slot1 = I (notch 16), Slot2 = II (notch 4), Slot3 = III
-        // Start with pos1 = 25 (rollover test), pos2 = 4 (at notch), pos3 = 25 (rollover test)
-        load_config(3'd0, 3'd1, 3'd2, 5'd25, 5'd4, 5'd25);
+    // -------------------------------------------------------------------------
+    // Behavioral Enigma M3 Golden Model (independent verification)
+    // -------------------------------------------------------------------------
+    reg [4:0] gm_pos1, gm_pos2, gm_pos3;
+    reg [2:0] gm_s1, gm_s2, gm_s3;
+    reg [4:0] gm_p1a, gm_p1b, gm_p2a, gm_p2b;
 
-        send_letter(5'd0, got_out, 1'b0);
-        check_cond(dut.pos1 == 5'd0, "pos1 rolls over 25 -> 0");
-        check_cond(dut.pos2 == 5'd5, "pos2 steps from notch 4 -> 5");
-        check_cond(dut.pos3 == 5'd0, "pos3 double-steps and rolls over 25 -> 0");
+    function [4:0] gm_mod26_add;
+        input [4:0] a, b;
+        integer s;
+        begin
+            s = a + b;
+            gm_mod26_add = (s >= 26) ? (s - 26) : s[4:0];
+        end
+    endfunction
 
-        // ---------------------------------------------------------------------
-        // Test 6: Reset mid-run & post-config lock check
-        // ---------------------------------------------------------------------
-        $display("\n--- Test 6: Reset Mid-Run & Config Lock ---");
-        set_no_plugs();
-        apply_reset(2);
-        load_config(3'd2, 3'd3, 3'd4, 5'd10, 5'd11, 5'd12);
+    function [4:0] gm_mod26_sub;
+        input [4:0] a, b;
+        integer d;
+        begin
+            d = a + 26 - b;
+            gm_mod26_sub = (d >= 26) ? (d - 26) : d[4:0];
+        end
+    endfunction
 
-        // Start a letter and reset halfway through ROT
-        ui_in = 8'h80; // strobe high, letter 0
+    function [4:0] gm_rotor_fwd;
+        input [2:0] sel;
+        input [4:0] x;
+        reg [8*26-1:0] wiring;
+        reg [7:0] ch;
+        begin
+            case (sel)
+                3'd0: wiring = "EKMFLGDQVZNTOWYHXUSPAIBRCJ"; // I
+                3'd1: wiring = "AJDKSIRUXBLHWTMCQGZNPYFVOE"; // II
+                3'd2: wiring = "BDFHJLCPRTXVZNYEIWGAKMUSQO"; // III
+                3'd3: wiring = "ESOVPZJAYQUIRHXLNFTGKDCMWB"; // IV
+                3'd4: wiring = "VZBRGITYUPSDNHLXAWMJQOFECK"; // V
+                default: wiring = "EKMFLGDQVZNTOWYHXUSPAIBRCJ";
+            endcase
+            ch = wiring[(25 - x)*8 +: 8];
+            gm_rotor_fwd = ch - "A";
+        end
+    endfunction
+
+    function [4:0] gm_rotor_inv;
+        input [2:0] sel;
+        input [4:0] y;
+        integer k;
+        begin
+            gm_rotor_inv = 5'd0;
+            for (k = 0; k < 26; k = k + 1) begin
+                if (gm_rotor_fwd(sel, k[4:0]) == y)
+                    gm_rotor_inv = k[4:0];
+            end
+        end
+    endfunction
+
+    function [4:0] gm_reflector_b;
+        input [4:0] x;
+        reg [8*26-1:0] wiring;
+        reg [7:0] ch;
+        begin
+            wiring = "YRUHQSLDPXNGOKMIEBFZCWVJAT";
+            ch = wiring[(25 - x)*8 +: 8];
+            gm_reflector_b = ch - "A";
+        end
+    endfunction
+
+    function [4:0] gm_notch;
+        input [2:0] sel;
+        begin
+            case (sel)
+                3'd0: gm_notch = 5'd16; // I: Q
+                3'd1: gm_notch = 5'd4;  // II: E
+                3'd2: gm_notch = 5'd21; // III: V
+                3'd3: gm_notch = 5'd9;  // IV: J
+                3'd4: gm_notch = 5'd25; // V: Z
+                default: gm_notch = 5'd16;
+            endcase
+        end
+    endfunction
+
+    function [4:0] gm_plugboard;
+        input [4:0] x;
+        reg c1_ok, c2_ok, conflict;
+        begin
+            c1_ok = (gm_p1a < 26) && (gm_p1b < 26) && (gm_p1a != gm_p1b);
+            c2_ok = (gm_p2a < 26) && (gm_p2b < 26) && (gm_p2a != gm_p2b);
+            conflict = c1_ok && c2_ok &&
+                       ((gm_p2a == gm_p1a) || (gm_p2a == gm_p1b) ||
+                        (gm_p2b == gm_p1a) || (gm_p2b == gm_p1b));
+            if (c1_ok && x == gm_p1a)
+                gm_plugboard = gm_p1b;
+            else if (c1_ok && x == gm_p1b)
+                gm_plugboard = gm_p1a;
+            else if (c2_ok && !conflict && x == gm_p2a)
+                gm_plugboard = gm_p2b;
+            else if (c2_ok && !conflict && x == gm_p2b)
+                gm_plugboard = gm_p2a;
+            else
+                gm_plugboard = x;
+        end
+    endfunction
+
+    task gm_init;
+        input [2:0] s3, s2, s1;
+        input [4:0] p3, p2, p1;
+        input [4:0] pa1, pb1, pa2, pb2;
+        begin
+            gm_s3  = (s3 < 5)  ? s3 : 3'd0;
+            gm_s2  = (s2 < 5)  ? s2 : 3'd0;
+            gm_s1  = (s1 < 5)  ? s1 : 3'd0;
+            gm_pos3 = (p3 < 26) ? p3 : 5'd0;
+            gm_pos2 = (p2 < 26) ? p2 : 5'd0;
+            gm_pos1 = (p1 < 26) ? p1 : 5'd0;
+            gm_p1a = pa1; gm_p1b = pb1;
+            gm_p2a = pa2; gm_p2b = pb2;
+        end
+    endtask
+
+    task gm_encipher;
+        input  [4:0] plain;
+        output [4:0] cipher;
+        reg n1, n2;
+        reg [4:0] t;
+        begin
+            if (plain >= 5'd26) begin
+                cipher = plain;
+            end else begin
+                // Pre-step with double-notch anomaly
+                n1 = (gm_pos1 == gm_notch(gm_s1));
+                n2 = (gm_pos2 == gm_notch(gm_s2));
+                gm_pos1 = (gm_pos1 == 5'd25) ? 5'd0 : (gm_pos1 + 5'd1);
+                if (n1 || n2)
+                    gm_pos2 = (gm_pos2 == 5'd25) ? 5'd0 : (gm_pos2 + 5'd1);
+                if (n2)
+                    gm_pos3 = (gm_pos3 == 5'd25) ? 5'd0 : (gm_pos3 + 5'd1);
+
+                // Signal path: Plug -> R1 -> R2 -> R3 -> Refl -> R3^-1 -> R2^-1 -> R1^-1 -> Plug
+                t = gm_plugboard(plain);
+                t = gm_mod26_sub(gm_rotor_fwd(gm_s1, gm_mod26_add(t, gm_pos1)), gm_pos1);
+                t = gm_mod26_sub(gm_rotor_fwd(gm_s2, gm_mod26_add(t, gm_pos2)), gm_pos2);
+                t = gm_mod26_sub(gm_rotor_fwd(gm_s3, gm_mod26_add(t, gm_pos3)), gm_pos3);
+                t = gm_reflector_b(t);
+                t = gm_mod26_sub(gm_rotor_inv(gm_s3, gm_mod26_add(t, gm_pos3)), gm_pos3);
+                t = gm_mod26_sub(gm_rotor_inv(gm_s2, gm_mod26_add(t, gm_pos2)), gm_pos2);
+                t = gm_mod26_sub(gm_rotor_inv(gm_s1, gm_mod26_add(t, gm_pos1)), gm_pos1);
+                cipher = gm_plugboard(t);
+            end
+        end
+    endtask
+
+    // -------------------------------------------------------------------------
+    // Helper BFM Tasks for Driving DUT
+    // -------------------------------------------------------------------------
+    // Reset DUT and stream 7 configuration bytes
+    task reset_and_configure;
+        input [2:0] s3, s2, s1; // s3=Left, s2=Middle, s1=Right (fast)
+        input [4:0] p3, p2, p1;
+        input [4:0] pa1, pb1, pa2, pb2;
+        reg [7:0] cfg_bytes [0:6];
+        integer b;
+        begin
+            // Pack bytes per specification
+            cfg_bytes[0] = {s3[1:0], s2[2:0], s1[2:0]};
+            cfg_bytes[1] = {p2[1:0], p1[4:0], s3[2]};
+            cfg_bytes[2] = {p3[4:0], p2[4:2]};
+            cfg_bytes[3] = {3'b000, pa1};
+            cfg_bytes[4] = {3'b000, pb1};
+            cfg_bytes[5] = {3'b000, pa2};
+            cfg_bytes[6] = {3'b000, pb2};
+
+            // Initialize golden model simultaneously
+            gm_init(s3, s2, s1, p3, p2, p1, pa1, pb1, pa2, pb2);
+
+            // Assert reset cleanly on negedge
+            @(negedge clk);
+            rst_n  = 1'b0;
+            ena    = 1'b1;
+            ui_in  = 8'd0;
+            uio_in = 8'd0;
+            repeat (2) @(posedge clk);
+
+            // Release reset and drive bytes 0..6 one per clock
+            for (b = 0; b < 7; b = b + 1) begin
+                @(negedge clk);
+                rst_n  = 1'b1;
+                uio_in = cfg_bytes[b];
+                @(posedge clk);
+            end
+
+            // Wait 2 cycles for config_loaded (cycle 7) and pos1..3 load (cycle 8)
+            @(negedge clk);
+            uio_in = 8'd0;
+            repeat (2) @(posedge clk);
+            #1;
+        end
+    endtask
+
+    // Strobe a single 5-bit code into DUT and wait for out_valid
+    task send_char;
+        input  [4:0] char_in;
+        output [4:0] char_out;
+        integer timeout;
+        begin
+            // Rising edge of ui_in[7]
+            @(negedge clk);
+            ui_in = {1'b1, 2'b00, char_in};
+            @(posedge clk); // stb1 captures 1, in captures char_in
+
+            // Return strobe low
+            @(negedge clk);
+            ui_in = {1'b0, 2'b00, char_in};
+            @(posedge clk); // go triggers on this clock edge
+            #1;
+
+            // Poll until out_valid asserts (1 cycle for invalid >=26, 8 cycles for valid)
+            timeout = 0;
+            while (out_valid !== 1'b1 && timeout < 25) begin
+                @(posedge clk);
+                #1;
+                timeout = timeout + 1;
+            end
+
+            if (timeout >= 25) begin
+                $display("[FAIL] Timeout waiting for out_valid on input %0d @ %0t", char_in, $time);
+                fail_count = fail_count + 1;
+            end
+
+            char_out = out_result;
+            check_eq("uo_out[6] always 0", out_zero, 1'b0);
+        end
+    endtask
+
+    // -------------------------------------------------------------------------
+    // Main Test Suite
+    // -------------------------------------------------------------------------
+    reg [4:0] dut_c, gm_c;
+    reg [4:0] cipher_buf [0:15];
+    reg [4:0] plain_buf  [0:15];
+    integer i;
+
+    initial begin
+        $dumpfile("enigma_tb.vcd");
+        $dumpvars(0, tb_tt_um_ninzaninja1_ied_coursework);
+
+        ui_in  = 8'd0;
+        uio_in = 8'd0;
+        rst_n  = 1'b0;
+        ena    = 1'b1;
+
+        // =====================================================================
+        // TEST 1: Standard Historical Enigma M3 Test (AAAAA -> BDZGO / AAAA -> BDZG)
+        // Rotors (L-M-R): I - II - III (0, 1, 2), Start: A A A (0, 0, 0), No Plugs
+        // =====================================================================
+        $display("--- TEST 1: Standard AAAA / AAAAA Historical Vector & Reciprocity ---");
+        reset_and_configure(3'd0, 3'd1, 3'd2, 5'd0, 5'd0, 5'd0, 5'd31, 5'd31, 5'd31, 5'd31);
+        check_eq("T1 config_loaded", dut.config_loaded, 1'b1);
+        check_eq("T1 config_error",  config_error,      1'b0);
+
+        // Encrypt A A A A A -> expected B D Z G O (1, 3, 25, 6, 14)
+        for (i = 0; i < 5; i = i + 1) begin
+            send_char(5'd0, dut_c);
+            gm_encipher(5'd0, gm_c);
+            cipher_buf[i] = dut_c;
+            check_eq("T1 AAAAA vs Golden Model", dut_c, gm_c);
+        end
+        check_eq("T1 char 0 == B (1)",  cipher_buf[0], 5'd1);
+        check_eq("T1 char 1 == D (3)",  cipher_buf[1], 5'd3);
+        check_eq("T1 char 2 == Z (25)", cipher_buf[2], 5'd25);
+        check_eq("T1 char 3 == G (6)",  cipher_buf[3], 5'd6);
+        check_eq("T1 char 4 == O (14)", cipher_buf[4], 5'd14);
+
+        // Reciprocity check: reset to AAA and feed BDZGO -> must return AAAAA
+        reset_and_configure(3'd0, 3'd1, 3'd2, 5'd0, 5'd0, 5'd0, 5'd31, 5'd31, 5'd31, 5'd31);
+        for (i = 0; i < 5; i = i + 1) begin
+            send_char(cipher_buf[i], dut_c);
+            check_eq("T1 Reciprocity decrypt -> A (0)", dut_c, 5'd0);
+        end
+
+        // =====================================================================
+        // TEST 2: Double-Stepping (Double Notch) & Z->A Wrap-Around
+        // Rotors: I - II - III (Notches: Q=16, E=4, V=21)
+        // Start: A D U (0, 3, 20) -> ADV -> AEW -> BFX (double step!) -> BFY
+        // =====================================================================
+        $display("--- TEST 2: Double-Stepping Anomaly & Wrap-Around ---");
+        reset_and_configure(3'd0, 3'd1, 3'd2, 5'd0, 5'd3, 5'd20, 5'd31, 5'd31, 5'd31, 5'd31);
+
+        // Step 1: ADU -> ADV (0, 3, 21)
+        send_char(5'd0, dut_c); gm_encipher(5'd0, gm_c);
+        check_eq("T2 step 1 cipher", dut_c, gm_c);
+        check_eq("T2 step 1 pos3", dut.pos3, 5'd0);
+        check_eq("T2 step 1 pos2", dut.pos2, 5'd3);
+        check_eq("T2 step 1 pos1", dut.pos1, 5'd21);
+
+        // Step 2: ADV -> AEW (0, 4, 22) [right notch V triggers middle step to E]
+        send_char(5'd0, dut_c); gm_encipher(5'd0, gm_c);
+        check_eq("T2 step 2 cipher", dut_c, gm_c);
+        check_eq("T2 step 2 pos3", dut.pos3, 5'd0);
+        check_eq("T2 step 2 pos2", dut.pos2, 5'd4);
+        check_eq("T2 step 2 pos1", dut.pos1, 5'd22);
+
+        // Step 3: AEW -> BFX (1, 5, 23) [middle notch E double-steps middle & steps left!]
+        send_char(5'd0, dut_c); gm_encipher(5'd0, gm_c);
+        check_eq("T2 step 3 double-step cipher", dut_c, gm_c);
+        check_eq("T2 step 3 double-step pos3 (B=1)", dut.pos3, 5'd1);
+        check_eq("T2 step 3 double-step pos2 (F=5)", dut.pos2, 5'd5);
+        check_eq("T2 step 3 double-step pos1 (X=23)", dut.pos1, 5'd23);
+
+        // Step 4: BFX -> BFY (1, 5, 24) [normal single step]
+        send_char(5'd0, dut_c); gm_encipher(5'd0, gm_c);
+        check_eq("T2 step 4 cipher", dut_c, gm_c);
+        check_eq("T2 step 4 pos3", dut.pos3, 5'd1);
+        check_eq("T2 step 4 pos2", dut.pos2, 5'd5);
+        check_eq("T2 step 4 pos1", dut.pos1, 5'd24);
+
+        // Triple Z->A wrap-around: Rotors V-V-V (notch Z=25), Start ZZZ (25, 25, 25) -> AAA (0, 0, 0)
+        reset_and_configure(3'd4, 3'd4, 3'd4, 5'd25, 5'd25, 5'd25, 5'd31, 5'd31, 5'd31, 5'd31);
+        send_char(5'd12, dut_c); gm_encipher(5'd12, gm_c);
+        check_eq("T2 ZZZ->AAA cipher", dut_c, gm_c);
+        check_eq("T2 ZZZ->AAA pos3", dut.pos3, 5'd0);
+        check_eq("T2 ZZZ->AAA pos2", dut.pos2, 5'd0);
+        check_eq("T2 ZZZ->AAA pos1", dut.pos1, 5'd0);
+
+        // =====================================================================
+        // TEST 3: All 5 Rotors (IV-V-II) + 2 Valid Plugboard Pairs + Reciprocity
+        // Plugs: A<->M (0, 12) and E<->Z (4, 25), Start: X Y Z (23, 24, 25)
+        // =====================================================================
+        $display("--- TEST 3: Rotors IV-V-II + 2 Plugboard Pairs + Reciprocity ---");
+        reset_and_configure(3'd3, 3'd4, 3'd1, 5'd23, 5'd24, 5'd25, 5'd0, 5'd12, 5'd4, 5'd25);
+        check_eq("T3 config_error == 0", config_error, 1'b0);
+
+        // Encrypt 10-letter message covering plugged & unplugged letters
+        plain_buf[0] = 5'd0;  plain_buf[1] = 5'd4;  plain_buf[2] = 5'd12; plain_buf[3] = 5'd25;
+        plain_buf[4] = 5'd7;  plain_buf[5] = 5'd14; plain_buf[6] = 5'd20; plain_buf[7] = 5'd18;
+        plain_buf[8] = 5'd4;  plain_buf[9] = 5'd0;
+
+        for (i = 0; i < 10; i = i + 1) begin
+            send_char(plain_buf[i], dut_c);
+            gm_encipher(plain_buf[i], gm_c);
+            cipher_buf[i] = dut_c;
+            check_eq("T3 Plugboard + IV-V-II encrypt", dut_c, gm_c);
+        end
+
+        // Decrypt back to plaintext
+        reset_and_configure(3'd3, 3'd4, 3'd1, 5'd23, 5'd24, 5'd25, 5'd0, 5'd12, 5'd4, 5'd25);
+        for (i = 0; i < 10; i = i + 1) begin
+            send_char(cipher_buf[i], dut_c);
+            check_eq("T3 Plugboard + IV-V-II decrypt", dut_c, plain_buf[i]);
+        end
+
+        // =====================================================================
+        // TEST 4: Plugboard Edge Cases (Half-Unused, Self-Loop, Conflicting Pair)
+        // =====================================================================
+        $display("--- TEST 4: Plugboard Edge Cases ---");
+        // 4a: Half-unused cable 1 {31, 3} (must NOT clamp 31 to A=0!), valid cable 2 {10, 20}
+        reset_and_configure(3'd0, 3'd1, 3'd2, 5'd0, 5'd0, 5'd0, 5'd31, 5'd3, 5'd10, 5'd20);
+        for (i = 0; i < 6; i = i + 1) begin
+            send_char(i[4:0], dut_c);
+            gm_encipher(i[4:0], gm_c);
+            check_eq("T4a Half-unused cable 1 ignored", dut_c, gm_c);
+        end
+
+        // 4b: Self-loop cable 1 {5, 5}, conflicting cable 2 {1, 2} after valid cable 1 {0, 1}
+        reset_and_configure(3'd0, 3'd1, 3'd2, 5'd0, 5'd0, 5'd0, 5'd0, 5'd1, 5'd1, 5'd2);
+        for (i = 0; i < 6; i = i + 1) begin
+            send_char(i[4:0], dut_c);
+            gm_encipher(i[4:0], gm_c);
+            check_eq("T4b Conflicting cable 2 rejected", dut_c, gm_c);
+        end
+
+        // =====================================================================
+        // TEST 5: Boundary Rotor Numbers (5, 6, 7) & Out-of-Range Positions (26..31)
+        // =====================================================================
+        $display("--- TEST 5: Boundary Rotor Numbers & Positions ---");
+        // Invalid rotors 5, 6, 7 -> must raise config_error and fall back to Rotor I (0)
+        // Invalid positions 26, 29, 31 -> must clamp to 0 (A)
+        reset_and_configure(3'd7, 3'd6, 3'd5, 5'd31, 5'd29, 5'd26, 5'd31, 5'd31, 5'd31, 5'd31);
+        check_eq("T5 config_error asserted for rotors 5..7", config_error, 1'b1);
+        check_eq("T5 slot3 fallback to I (0)", dut.slot3_sel, 3'd0);
+        check_eq("T5 slot2 fallback to I (0)", dut.slot2_sel, 3'd0);
+        check_eq("T5 slot1 fallback to I (0)", dut.slot1_sel, 3'd0);
+        check_eq("T5 pos3 clamped to 0", dut.pos3, 5'd0);
+        check_eq("T5 pos2 clamped to 0", dut.pos2, 5'd0);
+        check_eq("T5 pos1 clamped to 0", dut.pos1, 5'd0);
+
+        for (i = 0; i < 4; i = i + 1) begin
+            send_char(5'd0, dut_c);
+            gm_encipher(5'd0, gm_c); // gm_init automatically mapped invalid slots->0 and pos->0
+            check_eq("T5 fallback Rotor I-I-I @ AAA encryption", dut_c, gm_c);
+        end
+
+        // =====================================================================
+        // TEST 6: Invalid Letter Inputs (>= 26), Boundary Letters (0, 25), Busy Strobe & ena
+        // =====================================================================
+        $display("--- TEST 6: Invalid Inputs, Boundary Letters, Busy Strobe & ena ---");
+        reset_and_configure(3'd0, 3'd1, 3'd2, 5'd2, 5'd3, 5'd4, 5'd31, 5'd31, 5'd31, 5'd31);
+
+        // Send invalid letter 26 (first out-of-range value) -> passthrough, NO rotor step!
+        send_char(5'd26, dut_c);
+        check_eq("T6 invalid 26 passthrough", dut_c, 5'd26);
+        check_eq("T6 invalid 26 pos3 unchanged", dut.pos3, 5'd2);
+        check_eq("T6 invalid 26 pos2 unchanged", dut.pos2, 5'd3);
+        check_eq("T6 invalid 26 pos1 unchanged", dut.pos1, 5'd4);
+
+        // Send invalid letter 31 (max 5-bit value) -> passthrough, NO rotor step!
+        send_char(5'd31, dut_c);
+        check_eq("T6 invalid 31 passthrough", dut_c, 5'd31);
+        check_eq("T6 invalid 31 pos1 unchanged", dut.pos1, 5'd4);
+
+        // Boundary valid letters: 0 (A) and 25 (Z)
+        send_char(5'd0, dut_c);  gm_encipher(5'd0, gm_c);
+        check_eq("T6 boundary letter 0 (A)", dut_c, gm_c);
+        send_char(5'd25, dut_c); gm_encipher(5'd25, gm_c);
+        check_eq("T6 boundary letter 25 (Z)", dut_c, gm_c);
+
+        // Busy strobe rejection: start encrypting 'A' (0), then pulse strobe mid-ROT
+        @(negedge clk); ui_in = {1'b1, 2'b00, 5'd0};
         @(posedge clk);
-        ui_in = 8'h00;
-        repeat (3) @(posedge clk);
-        apply_reset(2);
-        check_cond(dut.state == 2'd0 && dut.cnt == 3'd0 && dut.config_loaded == 1'b0,
-                   "Mid-run reset clears state, cnt, and config_loaded");
+        @(negedge clk); ui_in = {1'b0, 2'b00, 5'd0};
+        @(posedge clk); // Now in ROT (cnt=0)
+        // Attempt spurious strobe with letter 'Z' (25) while busy in ROT
+        @(negedge clk); ui_in = {1'b1, 2'b00, 5'd25};
+        @(posedge clk);
+        @(negedge clk); ui_in = {1'b0, 2'b00, 5'd25};
+        // Wait for original encryption of 'A' (0) to finish
+        while (out_valid !== 1'b1) @(posedge clk);
+        #1;
+        gm_encipher(5'd0, gm_c);
+        check_eq("T6 spurious strobe during ROT ignored", out_result, gm_c);
 
-        // Reconfigure and try sending extra byte on uio_in after config_loaded=1
-        load_config(3'd0, 3'd1, 3'd2, 5'd1, 5'd2, 5'd3);
-        uio_in = 8'hFF;
-        repeat (3) @(posedge clk);
-        check_cond(dut.pos1 == 5'd1 && dut.pos2 == 5'd2 && dut.pos3 == 5'd3,
-                   "Extra uio_in activity after config_loaded does not alter positions");
+        // ena == 0 gating: strobe while ena=0 must not trigger encryption or rotor step
+        @(negedge clk);
+        ena   = 1'b0;
+        ui_in = {1'b1, 2'b00, 5'd5};
+        @(posedge clk);
+        @(negedge clk);
+        ui_in = {1'b0, 2'b00, 5'd5};
+        repeat (4) @(posedge clk);
+        #1;
+        check_eq("T6 ena=0 keeps state IDLE", dut.state, 2'd0);
+        check_eq("T6 ena=0 does not step pos1", dut.pos1, gm_pos1);
+        ena = 1'b1;
 
-        // ---------------------------------------------------------------------
-        // Test 7: Invalid rotor select, invalid position, and invalid letter
-        // ---------------------------------------------------------------------
-        $display("\n--- Test 7: Invalid Inputs & Error Flag Checks ---");
-        set_no_plugs();
-        apply_reset(2);
-        // slot1 = 5 (invalid), pos1 = 28 (invalid -> clamps to 0)
-        load_config(3'd5, 3'd1, 3'd2, 5'd28, 5'd0, 5'd0);
-        check_cond(out_config_error == 1'b1, "config_error (uo_out[5]) set for invalid rotor >= 5");
-        check_cond(dut.slot1_sel == 3'd0, "Invalid rotor 5 falls back to rotor I (0)");
-        check_cond(dut.pos1 == 5'd0, "Invalid position 28 clamps to 0");
+        // =====================================================================
+        // TEST 7: Resetting Behavior at Different Pipeline Times
+        // =====================================================================
+        $display("--- TEST 7: Reset Mid-Config, Mid-Encryption & Between Characters ---");
 
-        // Invalid input letter (e.g., 5'd26)
-        p1 = dut.pos1; p2 = dut.pos2; p3 = dut.pos3;
-        send_letter(5'd26, got_out, 1'b0);
-        check_cond(got_out == 5'd26 && out_valid == 1'b1,
-                   "Invalid letter 26 echoes back with valid=1");
-        check_cond(dut.pos1 == p1 && dut.pos2 == p2 && dut.pos3 == p3,
-                   "Rotors do not step on invalid letter 26");
+        // 7a: Reset mid-configuration (after streaming only 3 of 7 bytes, with invalid rotor=7)
+        @(negedge clk); rst_n = 1'b0; uio_in = 8'd0;
+        repeat (2) @(posedge clk);
+        @(negedge clk); rst_n = 1'b1; uio_in = 8'hFF; // byte 0 with invalid rotors -> sets config_error
+        @(posedge clk);
+        @(negedge clk); uio_in = 8'hFF; // byte 1
+        @(posedge clk);
+        @(negedge clk); uio_in = 8'hFF; // byte 2
+        @(posedge clk);
+        // Assert reset abruptly mid-config!
+        @(negedge clk); rst_n = 1'b0; uio_in = 8'd0;
+        repeat (2) @(posedge clk);
+        #1;
+        check_eq("T7a mid-config reset clears config_loaded", dut.config_loaded, 1'b0);
+        check_eq("T7a mid-config reset clears config_error",  config_error,      1'b0);
+        check_eq("T7a mid-config reset resets plug1_a to 31", dut.plug1_a,       5'd31);
 
+        // Now load a clean valid configuration and verify normal operation
+        reset_and_configure(3'd0, 3'd1, 3'd2, 5'd0, 5'd0, 5'd0, 5'd31, 5'd31, 5'd31, 5'd31);
+        send_char(5'd0, dut_c);
+        check_eq("T7a post-abort clean config produces B (1)", dut_c, 5'd1);
+
+        // 7b: Reset mid-encryption (inside ROT state at cnt == 3, reflector stage)
+        @(negedge clk); ui_in = {1'b1, 2'b00, 5'd0};
+        @(posedge clk);
+        @(negedge clk); ui_in = {1'b0, 2'b00, 5'd0};
+        repeat (4) @(posedge clk); // Advance to cnt == 3 inside ROT
+        #1;
+        check_eq("T7b verify DUT is inside ROT state", dut.state, 2'd1);
+
+        // Assert reset mid-ROT!
+        @(negedge clk); rst_n = 1'b0;
+        repeat (2) @(posedge clk);
+        #1;
+        check_eq("T7b mid-ROT reset returns state to IDLE", dut.state, 2'd0);
+        check_eq("T7b mid-ROT reset clears out_valid",     out_valid, 1'b0);
+        check_eq("T7b mid-ROT reset clears pos1",          dut.pos1,  5'd0);
+
+        // Reconfigure and verify clean operation after mid-ROT reset
+        reset_and_configure(3'd0, 3'd1, 3'd2, 5'd0, 5'd0, 5'd0, 5'd31, 5'd31, 5'd31, 5'd31);
+        send_char(5'd0, dut_c);
+        check_eq("T7b post-mid-ROT reset encrypts A -> B (1)", dut_c, 5'd1);
+
+        // 7c: Reset between characters after valid result is sitting on output
+        @(negedge clk); rst_n = 1'b0;
+        repeat (2) @(posedge clk);
+        #1;
+        check_eq("T7c inter-char reset clears out_valid", out_valid, 1'b0);
+        check_eq("T7c inter-char reset clears result",    out_result, 5'd0);
+
+        // =====================================================================
         // Summary
-        $display("\n==========================================");
-        $display("SUMMARY: %0d PASSED, %0d FAILED", pass_count, fail_count);
-        $display("==========================================\n");
+        // =====================================================================
+        $display("=========================================================");
+        $display("TESTBENCH COMPLETE: %0d PASSED, %0d FAILED", pass_count, fail_count);
+        $display("=========================================================");
+        if (fail_count != 0)
+            $fatal(1, "Enigma verification failed!");
         $finish;
     end
 
